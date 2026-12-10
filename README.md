@@ -70,7 +70,7 @@ python data_generation/generate_sa_mortgages.py --n 50000 --seed 20261210 --sa2-
 # 3. Check it
 python data_generation/validate.py output/sa_mortgages.sqlite docs/validation_report.md
 
-# 4. Draw the example SA2 map -> output/maps/  (add --level both for the SA4 rollup too)
+# 4. Draw the example SA2 maps -> output/maps/  (add --level both for the SA4 rollup too)
 python mapping/choropleth.py --db output/sa_mortgages.sqlite
 
 # Tests
@@ -142,7 +142,7 @@ Why the synthetic SA2 drivers look the way they do:
 | HPI beta = SA4 beta with small noise, not tied to price | Evidence is mixed: in 2017-19 dearer suburbs fell most, in other downturns cheaper ones did | Local price sensitivity is not differentiated systematically |
 | Equal SA2 dwelling weights (default) | ABS designs SA2s to have broadly similar populations | Use Census dwelling counts for realism |
 | Interior point, not centroid | A centroid can fall outside a coastal or crescent-shaped area | Not a property location |
-| Map shares, not counts | Counts mostly show where areas are big | Areas with < 30 loans greyed out |
+| Map shares or averages, not counts | Counts mostly show where areas are big | Areas with < 30 loans greyed out |
 
 Replacing synthetic drivers with real data: pass
 `--inputs real_sa2.csv` to `build_sa2_areas.py`, keyed on `sa2_code`, with any of
@@ -157,6 +157,41 @@ concentrations to find, and the method is the same once real data is dropped in.
 
 The `postcode` column is still drawn from SA4 postcode ranges and is not reconciled
 with the SA2. Use `sa2_code` for geography.
+
+## Reading the maps: colour scales and noise
+
+`mapping/choropleth.py` draws three SA2 maps: average balance, share of balance in
+negative equity at the severe scenario's house-price trough, and share of balance with
+current LVR above 80%.
+
+**Why the colour scale matters.** The first version shaded LVR > 80% on a 0-35% scale.
+Almost every SA2 sat between 20% and 30%, so almost every suburb came out the same blue
+and the map said nothing. A colour scale should be fitted to the spread of the data,
+not anchored at zero. The maps now use **5 quantile classes**: each colour holds about
+the same number of SA2s, and the legend gives each class's actual range. Trade-off:
+quantile classes always show contrast, even when the differences are tiny or random,
+so always read the legend ranges, and the noise check below.
+
+**Is the pattern real or noise?** With about 300 loans per SA2, a 25% share has a
+sampling error of a few percentage points, so some SA2s look dark by chance. The
+script shuffles loans across SA2s (keeping each SA2's size) to see how much variation
+chance alone produces. It prints, and writes on each map, the share of SA2-to-SA2
+variation that is more than noise. On a 160-SA2 test geography:
+
+| Map | Signal beyond noise | Why |
+|---|---|---|
+| Average balance | ~99% | driven directly by SA2 price levels |
+| Negative equity at severe trough | ~70% | driven by SA2 house-price sensitivity and current LVR |
+| LVR > 80% today | ~0% | pure noise: see below |
+
+**Why LVR > 80% shows no suburb pattern (a real modelling gap).** In the generator,
+a dearer suburb scales up both the property value and the loan, so LVR does not depend
+on where the loan is. Today's LVR depends on the origination LVR, first home buyer
+status and vintage, and none of those vary by SA2 yet. In real books they do: outer
+growth suburbs have more first home buyers and more recent, higher-LVR loans than
+established inner suburbs. Making first-home-buyer share and vintage mix depend on the
+SA2 would fix this. Until then, an LVR map by suburb is noise and should be presented
+as such.
 
 Boundaries: ABS ASGS Edition 3 (2021), © Commonwealth of Australia, CC BY 4.0.
 
