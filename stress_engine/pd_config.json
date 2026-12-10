@@ -1,0 +1,66 @@
+{
+  "_about": "Coefficients for the PLACEHOLDER quarterly PD model in stress_engine/pd_model.py. Not estimated from default data: every number is a judgement call chosen to give plausible directions and sizes, and each has a 'why' note. Units: a coefficient adds to the log-odds of defaulting in a quarter; exp(coefficient x driver) is the multiplier on the odds.",
+  "model": "logistic_placeholder",
+  "default_definition": "90+ days past due (APS 220 style). Loans already 90+ at the as-of date are defaulted stock, not projected.",
+  "calibration": {
+    "target_annual_pd_today": 0.010,
+    "_why": "The intercept is solved so that the performing book, with today's drivers and no change in the economy, has an average 12-month PD of 1.0%. That is the order of magnitude of Australian housing loans moving into 90+ arrears in a normal year (the 90+ stock has sat near 1% in APRA and RBA data for 2024-26). It anchors the level; the coefficients below drive how it moves under stress."
+  },
+  "coefficients": {
+    "dsr_excess": {
+      "value": 6.0, "threshold": 0.30,
+      "_why": "Serviceability strain: gross repayment-to-income above 30%. Each 10 points of DSR above 30% multiplies the odds by exp(0.6) = 1.8. 30% is the conventional 'mortgage stress' line; above it the borrower's surplus income falls fast."
+    },
+    "payment_shock": {
+      "value": 1.0,
+      "_why": "Rise in the scheduled repayment versus today (0.25 = 25% higher). Separate from DSR because a jump hurts more than a level the household has already adjusted to: fixed-rate expiry and interest-only expiry create cliffs. A 25% jump multiplies the odds by 1.28."
+    },
+    "unemployment_change": {
+      "value": 0.20,
+      "_why": "Change in the loan's SA2 unemployment rate since today, in percentage points, times the borrower's own job-loss sensitivity (industry x employment type, mean about 1.1). +3 points for an average borrower multiplies the odds by about 1.9. Job loss is the main cause of mortgage default in Australia; a rough doubling of default odds for a 3-point rise is the order of magnitude seen when arrears rose in past downturns."
+    },
+    "lvr_over_80": {
+      "value": 1.5, "threshold": 0.80,
+      "_why": "Thin equity: LVR above 80%. Each 10 points above 80% multiplies the odds by 1.16. Thin-equity borrowers cannot sell or refinance their way out of trouble."
+    },
+    "negative_equity": {
+      "value": 1.5, "threshold": 1.00,
+      "_why": "LVR above 100%. Each 10 points of negative equity multiplies the odds by a further 1.16 (on top of the thin-equity term, so 1.35 in all). Kept moderate: Australian loans are full recourse, so negative equity alone rarely causes default."
+    },
+    "double_trigger": {
+      "value": 0.7, "dsr_threshold": 0.40, "unemployment_threshold": 1.0,
+      "_why": "Interaction: negative equity AND cash-flow strain (DSR above 40% or an unemployment shock above 1 point after sensitivity). The 'double trigger' view of mortgage default: a borrower defaults when they cannot pay AND cannot sell for enough to clear the loan. Odds x2 on top of the separate terms."
+    },
+    "buffer": {
+      "value": -0.30,
+      "_why": "log(1 + months of repayments covered by offset, redraw and savings). Buffers are re-measured each quarter against the stressed repayment, so they shrink as repayments rise. 12 months of buffer multiplies the odds by 0.46."
+    },
+    "credit_score": {
+      "value": -0.40,
+      "_why": "Per 100 points of credit score above 780 (the book average). Captures behaviour that macro drivers do not."
+    },
+    "employment": {
+      "values": {"PAYG full-time": 0.0, "PAYG part-time": 0.15, "Self-employed": 0.40, "Casual/contract": 0.50},
+      "_why": "Income volatility at the same income level. Unemployment exposure is handled separately through the sensitivity."
+    },
+    "arrears_at_start": {
+      "values": {"30": 2.5, "60": 3.5},
+      "decay_per_quarter": 0.70,
+      "_why": "Loans already 30 or 60 days behind are far more likely to roll to 90+. The uplift fades by 30% a quarter because most early-arrears loans either cure or default within a few quarters."
+    },
+    "hardship": {
+      "value": 1.5, "decay_per_quarter": 0.85,
+      "_why": "A hardship arrangement signals known financial difficulty. Fades more slowly than arrears because arrangements run for months."
+    },
+    "recent_first_home_buyer": {
+      "value": 0.25, "max_seasoning_months": 36,
+      "_why": "First home buyer in the first 3 years: no repayment track record and savings spent on the deposit. Small on purpose: most of their extra risk already comes through high LVR and DSR."
+    }
+  },
+  "projection": {
+    "rate_pass_through": 1.0,
+    "rate_floor": 0.5,
+    "min_remaining_term_months": 12,
+    "_why": "Variable rates move one-for-one with the cash rate (Australian banks have passed on recent moves in full). Fixed loans keep their rate until expiry, then move to the revert rate plus the cash-rate change. Interest-only loans switch to principal and interest at expiry over the remaining term. Income is held flat in dollars: wage growth is ignored, which is conservative when inflation is high."
+  }
+}

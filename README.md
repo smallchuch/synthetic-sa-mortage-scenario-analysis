@@ -22,6 +22,8 @@ mapping/             Suburb-level geography and maps (ABS SA2, rolled up to SA4)
 stress_engine/       The stress test itself, built stage by stage (PD, LGD, EAD, EL)
   scenarios.py               Stage 1: scenario paths from parameters (slider-ready), SA2 spread
   scenario_presets.json      anchors and the 7 preset scenarios
+  pd_model.py                Stage 2: quarterly PD per loan along a scenario (placeholder, swappable)
+  pd_config.json             PD coefficients, each with a "why" note
 docs/
   validation_report.md       output of validate.py for the default seed
   learning/                  pointer to the staged learning guide
@@ -74,6 +76,9 @@ python data_generation/validate.py output/sa_mortgages.sqlite docs/validation_re
 
 # 4. Draw the example SA2 maps -> output/maps/  (add --level both for the SA4 rollup too)
 python mapping/choropleth.py --db output/sa_mortgages.sqlite
+
+# 5. Quarterly PD per loan for every scenario (placeholder model) -> output/pd/
+python stress_engine/pd_model.py --out output/pd
 
 # Tests
 python -m pytest -q tests
@@ -214,8 +219,8 @@ The project is built in stages, each with the concept, code, result, a "why this
 choice" note and likely interview questions. See [docs/learning/](docs/learning/).
 
 0. The loan book and its risk drivers (done: `data_generation/`)
-1. Scenario design
-2. Probability of default (PD)
+1. Scenario design (done: `stress_engine/scenarios.py`)
+2. Probability of default (PD) (done, placeholder model: `stress_engine/pd_model.py`)
 3. Loss given default (LGD) and exposure at default (EAD)
 4. Expected loss and a capital view
 5. Reporting and challenge (maps from `mapping/` slot in here)
