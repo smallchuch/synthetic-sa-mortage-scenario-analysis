@@ -27,8 +27,13 @@ import os
 import sqlite3
 from datetime import date
 
+import sys
+
 import numpy as np
 import pandas as pd
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from stress_engine import scenarios as sc  # noqa: E402
 
 # ----------------------------------------------------------------------------
 # CONFIG
@@ -98,17 +103,8 @@ INDUSTRIES = pd.DataFrame([
     ("Other services",                    0.12, 1.0),
 ], columns=["industry", "share", "unemployment_beta"])
 
-# Scenario definitions: quarterly shocks over 12 quarters (Q1 = Dec 2026 qtr).
-SCENARIOS = [
-    # id, name, description, peak cash delta (bp), peak HPI fall, peak unemp, quarters to peak
-    ("BASE", "Baseline", "Cash rate holds then eases from mid-2027; prices bottom ~3% lower; unemployment drifts to 5.0%.", -50, -0.03, 5.0, 6),
-    ("RATE_100", "Rates +100bp", "Further RBA tightening of 100bp over 4 quarters, prices and jobs as baseline.", 100, -0.05, 5.2, 4),
-    ("RATE_200", "Rates +200bp", "Inflation shock: 200bp of further hikes over 6 quarters.", 200, -0.10, 5.6, 6),
-    ("HPI_15", "House prices -15%", "SA dwelling values fall 15% peak to trough over 8 quarters; rates on hold.", 0, -0.15, 5.3, 8),
-    ("HPI_30", "House prices -30%", "Severe correction: SA dwelling values fall 30% over 10 quarters.", 0, -0.30, 6.0, 10),
-    ("UNEMP_8", "Unemployment 8%", "Labour market shock: SA unemployment rises to 8% over 6 quarters; rates cut 150bp.", -150, -0.12, 8.0, 6),
-    ("SEVERE", "Severe combined downturn", "APRA-style stress: unemployment 10%, prices -35%, rates +100bp first then cut.", 100, -0.35, 10.0, 8),
-]
+# Scenarios are defined in stress_engine/scenario_presets.json and built by
+# stress_engine/scenarios.py (Stage 1). The generator only writes them out.
 
 
 # ----------------------------------------------------------------------------
@@ -389,41 +385,13 @@ def synth_postcodes(rng, region_codes):
     return out
 
 
-def scenario_tables(sa2_areas):
-    scen = pd.DataFrame(SCENARIOS, columns=["scenario_id", "name", "description",
-                                            "peak_cash_rate_change_bp", "peak_sa_hpi_change",
-                                            "peak_sa_unemployment_rate", "quarters_to_peak"])
-    rows = []
-    for s in scen.itertuples():
-        for q in range(1, 13):
-            ramp = min(q / s.quarters_to_peak, 1.0)
-            # partial recovery after peak for prices and unemployment
-            after = max(q - s.quarters_to_peak, 0)
-            if s.scenario_id == "SEVERE":
-                # +100bp in first 3 quarters, then cut 250bp by q10
-                cash_delta = 100 * min(q / 3, 1) - 250 * min(max(q - 3, 0) / 7, 1)
-            else:
-                cash_delta = s.peak_cash_rate_change_bp * ramp
-            hpi = s.peak_sa_hpi_change * ramp * (1 - 0.04 * after)
-            unemp = SA_UNEMPLOYMENT_NOW + (s.peak_sa_unemployment_rate - SA_UNEMPLOYMENT_NOW) * ramp * (1 - 0.05 * after)
-            yq = 2026 * 4 + 3 + q  # q1 = 2026Q4 + 1? -> label below
-            rows.append({"scenario_id": s.scenario_id, "quarter": q,
-                         "period": f"{(yq) // 4}Q{(yq) % 4 + 1}",
-                         "cash_rate": round(max(CASH_RATE_NOW + cash_delta / 100, 0.10), 2),
-                         "sa_hpi_change_from_now": round(hpi, 4),
-                         "sa_unemployment_rate": round(unemp, 2)})
-    paths = pd.DataFrame(rows)
-    # SA2 paths: local HPI = state HPI x SA2 beta; local unemployment keeps its
-    # gap to the state rate, scaled up in proportion as the state rate rises.
-    a = sa2_areas[["sa2_code", "hpi_beta", "unemployment_rate_now"]]
-    g = paths[["scenario_id", "quarter", "sa_hpi_change_from_now", "sa_unemployment_rate"]].merge(a, how="cross")
-    sa2_paths = pd.DataFrame({
-        "scenario_id": g.scenario_id, "quarter": g.quarter, "sa2_code": g.sa2_code,
-        "sa2_hpi_change_from_now": (g.sa_hpi_change_from_now * g.hpi_beta).round(4),
-        "sa2_unemployment_rate": (g.sa_unemployment_rate + (g.unemployment_rate_now - SA_UNEMPLOYMENT_NOW)
-                                  * (g.sa_unemployment_rate / SA_UNEMPLOYMENT_NOW)).round(2),
-    })
-    return scen, paths, sa2_paths
+def scenario_tables(sa2_areas, config=None):
+    """Preset scenarios -> scenarios, scenario_paths and scenario_sa2_paths tables."""
+    cfg = config or sc.load_config()
+    anchors = sc.with_anchors(cfg.anchors, cash_rate=CASH_RATE_NOW, sa_unemployment_rate=SA_UNEMPLOYMENT_NOW)
+    scen = pd.DataFrame([sc.summary(s, anchors) for s in cfg.presets.values()])
+    paths = sc.build_all(cfg.presets, anchors)
+    return scen, paths, sc.to_sa2(paths, sa2_areas, anchors)
 
 
 def write_outputs(out, loans, borrowers, properties, sa2_areas):
@@ -477,7 +445,7 @@ CREATE TABLE scenarios (scenario_id TEXT PRIMARY KEY, name TEXT, description TEX
   peak_cash_rate_change_bp REAL, peak_sa_hpi_change REAL, peak_sa_unemployment_rate REAL,
   quarters_to_peak INTEGER);
 CREATE TABLE scenario_paths (scenario_id TEXT REFERENCES scenarios(scenario_id), quarter INTEGER,
-  period TEXT, cash_rate REAL, sa_hpi_change_from_now REAL, sa_unemployment_rate REAL,
+  period TEXT, cash_rate REAL, sa_hpi_change_from_now REAL, sa_unemployment_rate REAL, cpi_inflation REAL,
   PRIMARY KEY (scenario_id, quarter));
 CREATE TABLE scenario_sa2_paths (scenario_id TEXT, quarter INTEGER, sa2_code TEXT,
   sa2_hpi_change_from_now REAL, sa2_unemployment_rate REAL,

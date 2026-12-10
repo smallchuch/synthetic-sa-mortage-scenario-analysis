@@ -20,6 +20,8 @@ mapping/             Suburb-level geography and maps (ABS SA2, rolled up to SA4)
   geo.py                     SA2 interior points (lat/lon)
   choropleth.py              example choropleths by SA2 (default) or SA4
 stress_engine/       The stress test itself, built stage by stage (PD, LGD, EAD, EL)
+  scenarios.py               Stage 1: scenario paths from parameters (slider-ready), SA2 spread
+  scenario_presets.json      anchors and the 7 preset scenarios
 docs/
   validation_report.md       output of validate.py for the default seed
   learning/                  pointer to the staged learning guide

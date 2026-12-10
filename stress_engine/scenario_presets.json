@@ -1,0 +1,96 @@
+{
+  "_about": "Scenario presets for the SA mortgage stress test. Each scenario is a set of quarterly paths, one per macro variable, built by stress_engine/scenarios.py. Units: cash_rate peak in basis points of change from now; sa_hpi_change_from_now peak as a fraction change in SA dwelling values from now (-0.30 = -30%); sa_unemployment_rate and cpi_inflation peak as the level in per cent. 'keypoints' (optional) replaces the ramp with an explicit [quarter, value] path in the same units, interpolated linearly from quarter 0 and flat after the last point.",
+  "anchors": {
+    "as_of": "2026-11-30",
+    "first_period": "2027Q1",
+    "horizon_quarters": 12,
+    "cash_rate": 4.85,
+    "sa_unemployment_rate": 4.7,
+    "sa_hpi_change_from_now": 0.0,
+    "cpi_inflation": 4.9,
+    "_sources": {
+      "cash_rate": "RBA cash rate target after five 25bp hikes in 2026 (generator CONFIG, Dec 2026).",
+      "sa_unemployment_rate": "SA unemployment 4.7%, Sep 2026 (Jobs and Skills Australia dashboard).",
+      "cpi_inflation": "ABS monthly CPI indicator: 4.9% in the year to October 2026, released 25 Nov 2026."
+    }
+  },
+  "presets": [
+    {
+      "scenario_id": "BASE",
+      "name": "Baseline",
+      "description": "Cash rate holds then eases from mid-2027; prices bottom ~3% lower; unemployment drifts to 5.0%.",
+      "paths": {
+        "cash_rate": {"peak": -50, "quarters_to_peak": 6, "recovery_per_quarter": 0.0},
+        "sa_hpi_change_from_now": {"peak": -0.03, "quarters_to_peak": 6, "recovery_per_quarter": 0.04},
+        "sa_unemployment_rate": {"peak": 5.0, "quarters_to_peak": 6, "recovery_per_quarter": 0.05},
+        "cpi_inflation": {"peak": 3.0, "quarters_to_peak": 8, "recovery_per_quarter": 0.0}
+      }
+    },
+    {
+      "scenario_id": "RATE_100",
+      "name": "Rates +100bp",
+      "description": "Further RBA tightening of 100bp over 4 quarters, prices and jobs as baseline.",
+      "paths": {
+        "cash_rate": {"peak": 100, "quarters_to_peak": 4, "recovery_per_quarter": 0.0},
+        "sa_hpi_change_from_now": {"peak": -0.05, "quarters_to_peak": 4, "recovery_per_quarter": 0.04},
+        "sa_unemployment_rate": {"peak": 5.2, "quarters_to_peak": 4, "recovery_per_quarter": 0.05},
+        "cpi_inflation": {"peak": 3.5, "quarters_to_peak": 8, "recovery_per_quarter": 0.0}
+      }
+    },
+    {
+      "scenario_id": "RATE_200",
+      "name": "Rates +200bp",
+      "description": "Inflation shock: 200bp of further hikes over 6 quarters.",
+      "paths": {
+        "cash_rate": {"peak": 200, "quarters_to_peak": 6, "recovery_per_quarter": 0.0},
+        "sa_hpi_change_from_now": {"peak": -0.10, "quarters_to_peak": 6, "recovery_per_quarter": 0.04},
+        "sa_unemployment_rate": {"peak": 5.6, "quarters_to_peak": 6, "recovery_per_quarter": 0.05},
+        "cpi_inflation": {"peak": 6.5, "quarters_to_peak": 3, "keypoints": [[3, 6.5], [12, 3.5]]}
+      }
+    },
+    {
+      "scenario_id": "HPI_15",
+      "name": "House prices -15%",
+      "description": "SA dwelling values fall 15% peak to trough over 8 quarters; rates on hold.",
+      "paths": {
+        "cash_rate": {"peak": 0, "quarters_to_peak": 8, "recovery_per_quarter": 0.0},
+        "sa_hpi_change_from_now": {"peak": -0.15, "quarters_to_peak": 8, "recovery_per_quarter": 0.04},
+        "sa_unemployment_rate": {"peak": 5.3, "quarters_to_peak": 8, "recovery_per_quarter": 0.05},
+        "cpi_inflation": {"peak": 3.0, "quarters_to_peak": 8, "recovery_per_quarter": 0.0}
+      }
+    },
+    {
+      "scenario_id": "HPI_30",
+      "name": "House prices -30%",
+      "description": "Severe correction: SA dwelling values fall 30% over 10 quarters.",
+      "paths": {
+        "cash_rate": {"peak": 0, "quarters_to_peak": 10, "recovery_per_quarter": 0.0},
+        "sa_hpi_change_from_now": {"peak": -0.30, "quarters_to_peak": 10, "recovery_per_quarter": 0.04},
+        "sa_unemployment_rate": {"peak": 6.0, "quarters_to_peak": 10, "recovery_per_quarter": 0.05},
+        "cpi_inflation": {"peak": 2.5, "quarters_to_peak": 8, "recovery_per_quarter": 0.0}
+      }
+    },
+    {
+      "scenario_id": "UNEMP_8",
+      "name": "Unemployment 8%",
+      "description": "Labour market shock: SA unemployment rises to 8% over 6 quarters; rates cut 150bp.",
+      "paths": {
+        "cash_rate": {"peak": -150, "quarters_to_peak": 6, "recovery_per_quarter": 0.0},
+        "sa_hpi_change_from_now": {"peak": -0.12, "quarters_to_peak": 6, "recovery_per_quarter": 0.04},
+        "sa_unemployment_rate": {"peak": 8.0, "quarters_to_peak": 6, "recovery_per_quarter": 0.05},
+        "cpi_inflation": {"peak": 2.0, "quarters_to_peak": 6, "recovery_per_quarter": 0.0}
+      }
+    },
+    {
+      "scenario_id": "SEVERE",
+      "name": "Severe combined downturn",
+      "description": "APRA-style stress: unemployment 10%, prices -35%, rates +100bp first then cut.",
+      "paths": {
+        "cash_rate": {"peak": 100, "quarters_to_peak": 3, "keypoints": [[3, 100], [10, -150]]},
+        "sa_hpi_change_from_now": {"peak": -0.35, "quarters_to_peak": 8, "recovery_per_quarter": 0.04},
+        "sa_unemployment_rate": {"peak": 10.0, "quarters_to_peak": 8, "recovery_per_quarter": 0.05},
+        "cpi_inflation": {"peak": 7.0, "quarters_to_peak": 3, "keypoints": [[3, 7.0], [10, 2.0]]}
+      }
+    }
+  ]
+}
