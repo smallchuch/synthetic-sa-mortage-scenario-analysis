@@ -6,6 +6,9 @@ Each South Australian SA2 gets the risk drivers the generator needs:
   price_rel               dwelling price relative to the Adelaide median
   hpi_beta                sensitivity of local prices to the state house-price shock
   unemployment_rate_now   local unemployment rate today (%)
+  maturity                how established the suburb's owners are (standardised, mean 0, sd 1):
+                          high = older owners, longer-held, lower-LVR loans (e.g. Burnside);
+                          low = young first home buyers on recent, high-LVR loans (e.g. Playford)
 
 Where the drivers come from
   By default they are *synthetic*, drawn around the SA4 calibration in
@@ -15,6 +18,7 @@ Where the drivers come from
       dwellings              e.g. ABS Census 2021 dwelling counts by SA2
       median_price           e.g. SA Valuer-General / Cotality suburb medians mapped to SA2
       unemployment_rate      e.g. Jobs and Skills Australia Small Area Labour Markets (SALM), by SA2
+      median_age             e.g. ABS Census 2021 median age by SA2 (sets maturity)
   Columns you supply are used as-is (median_price is converted to price_rel);
   the rest stay synthetic. The `source` column records which is which.
 
@@ -32,6 +36,14 @@ How the synthetic draws work (and why)
   - HPI beta: SA4 beta times small noise (sd 8%). We do *not* tie it to price,
     because evidence is mixed: in 2017-19 expensive suburbs fell most; in other
     downturns cheaper, more leveraged areas did. State this when challenged.
+  - Maturity: dearer suburbs closer to the CBD are more established, and
+    regional towns lean older. Why: Census 2021 shows the pattern clearly.
+    Burnside (inner east) has a median age of 44, 43% of homes owned outright
+    and 31% mortgaged; Playford (outer north growth corridor) has a median age
+    of 33, 20% owned outright and 41% mortgaged (SA: 41, 33%, 36%). The
+    generator uses maturity to tilt borrower age, loan vintage, first home
+    buyer share and starting LVR, so risks that cluster in real books (young,
+    high-LVR, recent loans in higher-unemployment suburbs) cluster here too.
   - Every draw is rescaled so the dwelling-weighted SA4 mean equals the SA4
     calibration. SA4 results stay comparable with the earlier version.
 
@@ -60,8 +72,18 @@ DIST_LOADING = 0.5                   # weight on (negative) standardised CBD dis
 UNEMP_ELASTICITY = -0.6
 UNEMP_SD = 0.15
 BETA_SD = 0.08
+# maturity = 0.5 x price z - 0.3 x CBD-distance z (metro) + regional offset + noise, then standardised
+MATURITY_PRICE, MATURITY_DIST, MATURITY_REGIONAL, MATURITY_NOISE = 0.5, 0.3, 0.3, 0.6
 COLUMNS = ["sa2_code", "sa2_name", "sa4_code", "sa2_lat", "sa2_lon", "dwelling_weight",
-           "price_rel", "hpi_beta", "unemployment_rate_now", "is_metro", "source"]
+           "price_rel", "hpi_beta", "unemployment_rate_now", "maturity", "is_metro", "source"]
+
+
+def _wz(x, w):
+    """Dwelling-weighted z-score."""
+    w = np.asarray(w, float) if np.sum(w) > 0 else np.ones(len(x))
+    mu = np.average(x, weights=w)
+    sd = np.sqrt(np.average((x - mu) ** 2, weights=w)) or 1.0
+    return (x - mu) / sd
 
 
 def km_to_cbd(lat, lon):
@@ -130,11 +152,32 @@ def build(points: pd.DataFrame, seed: int = DEFAULT_SEED, inputs: pd.DataFrame |
         g["is_metro"] = int(sa4.is_metro)
         out.append(g)
     res = pd.concat(out, ignore_index=True)
+
+    # maturity (drawn after the loop so the other drivers keep their random draws)
+    w_all = res.dwelling_weight.to_numpy(float)
+    metro = res.is_metro.to_numpy() == 1
+    raw = np.zeros(len(res))
+    lp = np.log(res.price_rel.to_numpy(float))
+    if metro.sum() > 1:
+        raw[metro] = (MATURITY_PRICE * _wz(lp[metro], w_all[metro])
+                      - MATURITY_DIST * _wz(res.dist_km.to_numpy(float)[metro], w_all[metro]))
+    raw[~metro] = MATURITY_REGIONAL
+    raw = raw + MATURITY_NOISE * rng.standard_normal(len(res))
+    mat = _wz(raw, w_all)
+    mat_src = "maturity=synthetic"
+    if "median_age" in res and res.median_age.notna().any():
+        age = res.median_age.to_numpy(float)
+        ok = ~np.isnan(age)
+        mat[ok] = _wz(age[ok], w_all[ok])
+        mat_src = "maturity=input(median_age)"
+    res["maturity"] = np.round(mat, 3)
+
     s = list(src)
     s.append("price=input" if "median_price" in res and res.median_price.notna().any() else "price=synthetic")
     s.append("unemployment=input" if "unemployment_rate" in res and res.unemployment_rate.notna().any()
              else "unemployment=synthetic")
     s.append("hpi_beta=synthetic")
+    s.append(mat_src)
     res["source"] = ";".join(s)
     return res[COLUMNS].sort_values("sa2_code").reset_index(drop=True)
 
