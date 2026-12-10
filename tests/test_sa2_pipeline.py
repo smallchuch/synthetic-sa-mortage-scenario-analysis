@@ -9,6 +9,7 @@ import subprocess
 import sys
 
 import geopandas as gpd
+import numpy as np
 import pandas as pd
 import pytest
 from shapely.geometry import box
@@ -115,7 +116,25 @@ def test_validate_and_maps_run(db, sa2_file, tmp_path, monkeypatch):
     monkeypatch.setattr(abs_boundaries, "DEFAULT_CACHE", str(tmp_path / "cache"))
     out = tmp_path / "maps"
     choropleth.main(["--db", db, "--sa2-file", sa2_file, "--out-dir", str(out)])
-    assert (out / "lvr80_by_sa2.png").exists() and not (out / "lvr80_by_sa4.png").exists()
-    choropleth.main(["--db", db, "--sa2-file", sa2_file, "--out-dir", str(out), "--level", "both"])
+    for m in choropleth.METRICS:
+        assert (out / f"{m}_by_sa2.png").stat().st_size > 10_000
+    assert not (out / "lvr80_by_sa4.png").exists()
+    choropleth.main(["--db", db, "--sa2-file", sa2_file, "--out-dir", str(out), "--level", "sa4",
+                     "--metric", "lvr80"])
     assert (out / "lvr80_by_sa4.png").stat().st_size > 10_000
-    assert (out / "lvr80_by_sa2.png").stat().st_size > 10_000
+
+
+def test_quantile_bins_follow_the_data_not_zero():
+    v = pd.Series([0.21, 0.22, 0.24, 0.25, 0.27, 0.29, 0.30])
+    edges = choropleth.quantile_bins(v)
+    assert edges[0] == 0.21 and edges[-1] == 0.30 and len(edges) == 6
+
+
+def test_signal_share_separates_real_pattern_from_noise():
+    rng = np.random.default_rng(0)
+    n = 6000
+    sa2 = np.repeat([f"S{i}" for i in range(30)], n // 30)
+    noise = pd.DataFrame({"sa2_code": sa2, "balance": 1.0, "lvr80": (rng.random(n) < 0.25).astype(float)})
+    real = noise.assign(lvr80=(rng.random(n) < np.repeat(np.linspace(0.05, 0.5, 30), n // 30)).astype(float))
+    assert choropleth.signal_share(noise, "lvr80") < 0.3
+    assert choropleth.signal_share(real, "lvr80") > 0.8
