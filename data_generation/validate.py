@@ -6,7 +6,8 @@ db = sys.argv[1]; out = sys.argv[2]
 con = sqlite3.connect(db)
 d = pd.read_sql("select * from v_loan_book", con)
 paths = pd.read_sql("select * from scenario_paths", con)
-rp = pd.read_sql("select * from scenario_region_paths", con)
+rp = pd.read_sql("select * from scenario_sa2_paths", con)
+areas = pd.read_sql("select * from sa2_areas", con)
 scen = pd.read_sql("select * from scenarios", con)
 
 L = []
@@ -34,11 +35,26 @@ rows = [
 L.append("| Metric | Value |\n|---|---|")
 L += [f"| {a} | {b} |" for a, b in rows]
 
-L.append("\n## By region\n")
+L.append("\n## SA2 geography\n")
+by2 = d.groupby("sa2_code").agg(loans=("loan_id", "size"), median_value=("current_indexed_valuation", "median"),
+                                mean_lvr=("current_lvr", "mean"),
+                                arrears_30=("arrears_bucket", lambda x: (x >= 30).mean()))
+qs = lambda s_, f=",.2f": f"{s_.quantile(.1):{f}} / {s_.median():{f}} / {s_.quantile(.9):{f}}"
+L.append(f"{areas.sa2_code.nunique()} SA2s in the driver table, {by2.shape[0]} hold at least one loan. "
+         f"Driver source: {areas.source.iloc[0]}.\n")
+L.append("| Across SA2s (10th pct / median / 90th pct) | Value |\n|---|---|")
+L.append(f"| Loans per SA2 | {by2.loans.quantile(.1):,.0f} / {by2.loans.median():,.0f} / {by2.loans.quantile(.9):,.0f} |")
+L.append(f"| Median property value ($k) | {qs(by2.median_value / 1000, ',.0f')} |")
+L.append(f"| Price relative to Adelaide median (driver) | {qs(areas.price_rel)} |")
+L.append(f"| Unemployment rate now, % (driver) | {qs(areas.unemployment_rate_now)} |")
+L.append(f"| HPI beta (driver) | {qs(areas.hpi_beta)} |")
+L.append(f"| Mean current LVR | {qs(by2.mean_lvr)} |")
+
+L.append("\n## SA4 rollup\n")
 g = d.groupby("region_name").agg(loans=("loan_id", "size"), median_value=("current_indexed_valuation", "median"),
                                  median_balance=("current_balance", "median"), mean_lvr=("current_lvr", "mean"),
                                  arrears_30=("arrears_bucket", lambda x: (x >= 30).mean()))
-L.append("| Region | Loans | Median value | Median balance | Mean LVR | 30+ arrears |\n|---|---|---|---|---|---|")
+L.append("| SA4 | Loans | Median value | Median balance | Mean LVR | 30+ arrears |\n|---|---|---|---|---|---|")
 for r, x in g.iterrows():
     L.append(f"| {r} | {int(x.loans):,} | ${x.median_value:,.0f} | ${x.median_balance:,.0f} | {x.mean_lvr:.2f} | {pct(x.arrears_30)} |")
 
@@ -52,7 +68,7 @@ for y, x in g.iterrows():
 # ---- first-pass static stress at scenario peak --------------------------------
 L.append("\n## First-pass scenario sensitivity (static, at each scenario's peak quarter)\n")
 L.append("Mechanical pass-through only: variable and expiring-fixed loans reprice by the cash-rate change, "
-         "values move by the regional HPI path, and unemployment raises an income-loss probability scaled by each "
+         "values move by each SA2's HPI path, and unemployment raises an income-loss probability scaled by each "
          "borrower's industry and employment sensitivity. No behavioural or cure modelling yet.\n")
 L.append("| Scenario | Peak cash rate | Peak SA HPI | Peak SA unemp. | DSR > 40% | LVR > 100% | Income-loss share | Stressed (DSR>40% or income loss) and LVR>90% |\n|---|---|---|---|---|---|---|---|")
 rng = np.random.default_rng(1)
@@ -71,15 +87,27 @@ for s in scen.itertuples():
     pmt = np.where(d.repayment_type == 'Interest-only', d.current_balance * r,
                    d.current_balance * r / (1 - (1 + r) ** (-n_rem)))
     dsr = pmt * 12 / d.gross_income_current
-    reg = rp[(rp.scenario_id == s.scenario_id) & (rp.quarter == q)].set_index("region_code")
-    hpi = d.region_code.map(reg.region_hpi_change_from_now)
+    reg = rp[(rp.scenario_id == s.scenario_id) & (rp.quarter == q)].set_index("sa2_code")
+    hpi = d.sa2_code.map(reg.sa2_hpi_change_from_now)
     lvr = d.current_balance / (d.current_indexed_valuation * (1 + hpi))
-    unemp = d.region_code.map(reg.region_unemployment_rate)
+    unemp = d.sa2_code.map(reg.sa2_unemployment_rate)
     p_loss = np.clip((unemp - base_unemp) / 100 * d.unemployment_sensitivity * 1.5, 0, 1)
     loss = u < p_loss
     stressed = (dsr > .40) | loss
+    if s.scenario_id == "SEVERE":
+        severe = pd.DataFrame({"sa2_code": d.sa2_code, "sa2_name": d.sa2_name, "bal": d.current_balance,
+                               "hit": (stressed & (lvr > .9)) * d.current_balance})
     L.append(f"| {s.name} | {max_cash:.2f}% | {pct(pk.sa_hpi_change_from_now)} | {pk.sa_unemployment_rate:.1f}% | "
              f"{pct((dsr>.4).mean())} | {pct((lvr>1).mean())} | {pct(loss.mean())} | {pct((stressed & (lvr>.9)).mean())} |")
+
+L.append("\n## Where the severe scenario bites: top 10 SA2s\n")
+L.append("Share of each SA2's balance that is stressed (DSR > 40% or income loss) and LVR > 90% at the severe "
+         "scenario's peak, SA2s with at least 100 loans.\n")
+t = severe.groupby(["sa2_code", "sa2_name"]).agg(loans=("bal", "size"), bal=("bal", "sum"), hit=("hit", "sum"))
+t = t[t.loans >= 100].assign(share=lambda x: x.hit / x.bal).sort_values("share", ascending=False).head(10)
+L.append("| SA2 | Loans | Balance ($m) | Stressed share of balance |\n|---|---|---|---|")
+for (code, name), x in t.iterrows():
+    L.append(f"| {name} ({code}) | {int(x.loans):,} | {x.bal/1e6:,.1f} | {pct(x.share)} |")
 
 open(out, "w").write("\n".join(L) + "\n")
 print("\n".join(L))

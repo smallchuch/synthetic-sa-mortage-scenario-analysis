@@ -14,7 +14,7 @@ Outputs (PNG) to output/maps/:
   lvr80_by_sa2.png          all SA2s, with a Greater Adelaide panel (default)
   lvr80_by_sa4.png          the 7 SA4s (--level sa4 or --level both)
 
-Usage (from the repo root, after mapping/assign_sa2.py):
+Usage (from the repo root, after data_generation/generate_sa_mortgages.py):
   python mapping/choropleth.py --db output/sa_mortgages.sqlite [--level sa2|sa4|both]
 """
 from __future__ import annotations
@@ -50,7 +50,7 @@ def metric_by(con, level: str) -> pd.DataFrame:
     SELECT {key} AS code, COUNT(*) AS loans,
            SUM(current_balance) AS balance,
            SUM(CASE WHEN current_lvr > 0.8 THEN current_balance ELSE 0 END) AS bal_lvr80
-    FROM v_loan_book_geo GROUP BY 1"""
+    FROM v_loan_book GROUP BY 1"""
     df = pd.read_sql(q, con)
     df["lvr80_share"] = df.bal_lvr80 / df.balance
     df.loc[df.loans < MIN_LOANS, "lvr80_share"] = float("nan")
