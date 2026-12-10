@@ -68,6 +68,14 @@ CASH_POINTS = {2015: 2.00, 2016: 1.50, 2017: 1.50, 2018: 1.50, 2019: 0.75,
 VINTAGE_WEIGHTS = {2016: .03, 2017: .035, 2018: .04, 2019: .05, 2020: .07,
                    2021: .12, 2022: .11, 2023: .10, 2024: .13, 2025: .17,
                    2026: .145}
+# How SA2 maturity (sd units, from sa2_areas) shapes who borrows where.
+# Evidence: Census 2021, Burnside median age 44 / 43% owned outright vs
+# Playford 33 / 20% (see build_sa2_areas.py). Sizes are judgement calls.
+MATURITY_AGE_YEARS = 3.5     # borrower age shift per sd
+MATURITY_VINTAGE_TILT = 0.35  # log-weight shift per sd per 5 years of vintage: mature -> older loans
+MATURITY_FHB = -0.5          # log-odds-ish multiplier on first-home-buyer probability per sd
+MATURITY_LVR = -0.05         # log shift of non-FHB origination LVR per sd
+
 # Share of new lending on fixed rate by origination year.
 FIXED_SHARE = {2016: .15, 2017: .15, 2018: .15, 2019: .2, 2020: .35,
                2021: .45, 2022: .2, 2023: .05, 2024: .06, 2025: .1, 2026: .12}
@@ -152,21 +160,27 @@ def generate(n, seed, sa2_areas):
     now_t = frac_year(AS_OF)
     hpi_now = interp(HPI_POINTS, now_t)
 
-    # --- origination dates ---------------------------------------------------
+    # --- location first: the SA2 shapes everything else -------------------------
+    # Each loan is placed in an SA2; `reg` then carries that SA2's own drivers.
+    areas, p_sa2 = sa2_loan_probs(sa2_areas)
+    reg_idx = rng.choice(len(areas), size=n, p=p_sa2)
+    reg = areas.iloc[reg_idx].reset_index(drop=True)
+    mat = reg.maturity.to_numpy(float)
+
+    # --- origination dates: established suburbs hold older loans -------------
     years = np.array(list(VINTAGE_WEIGHTS))
     w = np.array(list(VINTAGE_WEIGHTS.values()))
-    oy = rng.choice(years, size=n, p=w / w.sum())
+    tilt = np.exp(-MATURITY_VINTAGE_TILT * mat[:, None] * (years[None, :] - 2021) / 5)
+    pv = w[None, :] * tilt
+    cdf = np.cumsum(pv / pv.sum(axis=1, keepdims=True), axis=1)
+    oy = years[np.minimum((rng.random(n)[:, None] > cdf).sum(axis=1), len(years) - 1)]
     max_month = np.where(oy == AS_OF.year, AS_OF.month - 1, 12)
     om = 1 + np.floor(rng.random(n) * max_month).astype(int)
     od = rng.integers(1, 29, n)
     orig_t = oy + (om - 0.5) / 12
     seasoning = month_diff(oy, om, AS_OF.year, AS_OF.month)
 
-    # --- region, dwelling, purpose ------------------------------------------
-    # Each loan is placed in an SA2; `reg` then carries that SA2's own drivers.
-    areas, p_sa2 = sa2_loan_probs(sa2_areas)
-    reg_idx = rng.choice(len(areas), size=n, p=p_sa2)
-    reg = areas.iloc[reg_idx].reset_index(drop=True)
+    # --- dwelling, purpose ---------------------------------------------------
     is_metro = reg.is_metro.values == 1
     p_unit = np.where(is_metro, 0.22, 0.06)
     dwelling = np.where(rng.random(n) < p_unit, "Unit/Apartment",
@@ -175,7 +189,9 @@ def generate(n, seed, sa2_areas):
 
     purpose = np.where(rng.random(n) < 0.29, "Investor", "Owner-occupier")
     inv = purpose == "Investor"
-    fhb = (~inv) & (rng.random(n) < np.where(oy >= 2020, 0.33, 0.25))
+    fhb_tilt = np.exp(MATURITY_FHB * mat)
+    p_fhb = np.where(oy >= 2020, 0.33, 0.25) * fhb_tilt / fhb_tilt.mean()  # keeps the state FHB share
+    fhb = (~inv) & (rng.random(n) < np.clip(p_fhb, 0, 0.75))
 
     # --- property values -----------------------------------------------------
     hpi_orig = interp(HPI_POINTS, orig_t)
@@ -198,6 +214,7 @@ def generate(n, seed, sa2_areas):
         np.select([u < 0.15, u < 0.45, u < 0.75], [rng.uniform(.6, .8, n), rng.uniform(.8, .9, n), rng.uniform(.9, .95, n)], rng.uniform(.95, .98, n)),
         np.select([u < 0.30, u < 0.72, u < 0.90], [rng.uniform(.3, .6, n), rng.uniform(.6, .8, n), rng.uniform(.8, .9, n)], rng.uniform(.9, .95, n)),
     )
+    lvr_o = np.where(fhb, lvr_o, np.clip(lvr_o * np.exp(MATURITY_LVR * mat), 0.2, 0.95))
     lvr_o = np.where(inv, np.minimum(lvr_o, 0.90), lvr_o)
     orig_balance = np.round(orig_value * lvr_o, -2)
     lmi = lvr_o > 0.80
@@ -271,7 +288,8 @@ def generate(n, seed, sa2_areas):
 
     # --- borrowers -----------------------------------------------------------------
     num_borrowers = np.where(rng.random(n) < np.where(fhb, 0.55, 0.62), 2, 1)
-    age = np.clip(np.round(rng.normal(np.where(fhb, 31, np.where(inv, 45, 40)), 8)) + seasoning / 12, 20, 80).astype(int)
+    age = np.clip(np.round(rng.normal(np.where(fhb, 31, np.where(inv, 45, 40)) + MATURITY_AGE_YEARS * mat, 8))
+                  + seasoning / 12, 20, 80).astype(int)
     dependants = rng.choice([0, 1, 2, 3, 4], n, p=[.42, .2, .24, .1, .04])
 
     # income at origination from loan-to-income, constrained by serviceability buffer
@@ -435,7 +453,7 @@ CREATE TABLE regions (region_code INTEGER PRIMARY KEY, region_name TEXT, loan_sh
   price_rel REAL, hpi_beta REAL, unemployment_rate_now REAL, is_metro INTEGER);
 CREATE TABLE sa2_areas (sa2_code TEXT PRIMARY KEY, sa2_name TEXT,
   sa4_code INTEGER REFERENCES regions(region_code), sa2_lat REAL, sa2_lon REAL, dwelling_weight REAL,
-  price_rel REAL, hpi_beta REAL, unemployment_rate_now REAL, is_metro INTEGER, source TEXT);
+  price_rel REAL, hpi_beta REAL, unemployment_rate_now REAL, maturity REAL, is_metro INTEGER, source TEXT);
 CREATE TABLE industries (industry TEXT PRIMARY KEY, borrower_share REAL, unemployment_beta REAL);
 CREATE TABLE borrowers (borrower_id TEXT PRIMARY KEY, num_borrowers INTEGER, primary_age INTEGER,
   dependants INTEGER, employment_type TEXT, industry TEXT REFERENCES industries(industry),

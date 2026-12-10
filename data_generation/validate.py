@@ -100,6 +100,23 @@ for s in scen.itertuples():
     L.append(f"| {s.name} | {max_cash:.2f}% | {pct(pk.sa_hpi_change_from_now)} | {pk.sa_unemployment_rate:.1f}% | "
              f"{pct((dsr>.4).mean())} | {pct((lvr>1).mean())} | {pct(loss.mean())} | {pct((stressed & (lvr>.9)).mean())} |")
 
+L.append("\n## Risk layering by suburb maturity\n")
+L.append("SA2s split into five equal-loan groups by `maturity` (1 = young, recent-buyer suburbs; "
+         "5 = established, older-owner suburbs). Risks that compound in a downturn should cluster in group 1.\n")
+lay = d[["sa2_code", "primary_age", "first_home_buyer", "origination_year", "current_lvr", "current_balance"]].copy()
+lay["maturity"] = d.sa2_code.map(areas.set_index("sa2_code").maturity)
+lay["unemp"] = d.sa2_code.map(areas.set_index("sa2_code").unemployment_rate_now)
+lay["group"] = pd.qcut(lay.maturity.rank(method="first"), 5, labels=[1, 2, 3, 4, 5])
+lay["hit"] = severe.hit.values
+lay = lay.groupby("group", observed=True).agg(
+    loans=("sa2_code", "size"), age=("primary_age", "mean"), fhb=("first_home_buyer", "mean"),
+    recent=("origination_year", lambda x: (x >= 2024).mean()), lvr=("current_lvr", "mean"),
+    unemp=("unemp", "mean"), hit=("hit", "sum"), bal=("current_balance", "sum"))
+L.append("| Maturity group | Loans | Mean age | First home buyers | Loans from 2024+ | Mean LVR | Local unemployment | Severe: stressed and LVR > 90% (share of balance) |\n|---|---|---|---|---|---|---|---|")
+for gname, x in lay.iterrows():
+    L.append(f"| {gname} | {int(x.loans):,} | {x.age:.0f} | {pct(x.fhb)} | {pct(x.recent)} | {x.lvr:.2f} | "
+             f"{x.unemp:.1f}% | {pct(x.hit / x.bal)} |")
+
 L.append("\n## Where the severe scenario bites: top 10 SA2s\n")
 L.append("Share of each SA2's balance that is stressed (DSR > 40% or income loss) and LVR > 90% at the severe "
          "scenario's peak, SA2s with at least 100 loans.\n")

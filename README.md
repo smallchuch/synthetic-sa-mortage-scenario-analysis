@@ -99,7 +99,7 @@ One row per loan, borrower and property (1:1:1), as at 30 Nov 2026.
 | `loans` | balance, rate, term, repayment type, LVR, DTI, DSR, arrears, hardship |
 | `borrowers` | income, employment type and industry, savings, credit score |
 | `properties` | SA2 code (and its SA4), dwelling type, valuation at origination and today |
-| `sa2_areas` | every SA SA2: name, SA4, lat/lon point, dwelling weight, price level, HPI beta, unemployment now, data source |
+| `sa2_areas` | every SA SA2: name, SA4, lat/lon point, dwelling weight, price level, HPI beta, unemployment now, maturity, data source |
 | `regions` | the 7 SA4s (ABS codes 401-407): calibration anchors the SA2 drivers average to |
 | `scenarios`, `scenario_paths` | 7 scenarios x 12 quarters of state cash rate, house prices and unemployment |
 | `scenario_sa2_paths` | the same scenarios translated to each SA2's house prices and unemployment |
@@ -123,11 +123,13 @@ inner-city suburbs and outer growth corridors.
 How it fits together:
 
 1. `build_sa2_areas.py` reads the ABS SA2 boundaries and gives each SA2 a price level,
-   an HPI beta and an unemployment rate. By default these are synthetic draws around
+   an HPI beta, an unemployment rate and a *maturity* score (how established its owners are). By default these are synthetic draws around
    the SA4 calibration; real SA2 data can replace any of them (`--inputs`, see below).
 2. `generate_sa_mortgages.py` places each loan in an SA2, with probability
    SA4 loan share x the SA2's share of that SA4's dwellings, then uses the SA2's
-   drivers for valuations, arrears and the borrower's local unemployment.
+   drivers for valuations, arrears and the borrower's local unemployment. Maturity
+   tilts who borrows there: younger borrowers, more first home buyers, more recent
+   loans and higher starting LVRs in low-maturity suburbs; the reverse in established ones.
 3. Scenario paths are set for the state, then translated to each SA2:
    SA2 house-price change = state change x SA2 beta, and SA2 unemployment keeps its
    gap to the state rate, widening in proportion as the state rate rises.
@@ -139,6 +141,7 @@ Why the synthetic SA2 drivers look the way they do:
 | Dwelling-weighted SA2 averages equal the SA4 calibration | SA4 totals stay comparable with the earlier version and with published SA4 data | SA2 spread is assumed, not measured |
 | Metro prices fall with distance from the Adelaide CBD | The most recognisable driver of Adelaide prices; gives plausible maps | Ignores coast, hills and school-zone premiums |
 | Cheaper SA2s have higher unemployment (elasticity -0.6) | Published SA2 unemployment (SALM) tracks socio-economic status, so risk concentrates realistically | Strength of the link is an assumption |
+| Maturity: dearer, closer-to-CBD suburbs more established; regional towns lean older | Census 2021: Burnside median age 44, 43% owned outright, 31% mortgaged; Playford 33, 20%, 41% (SA 41, 33%, 36%) | Effect sizes (3.5 years of age, FHB odds, vintage tilt, LVR per sd) are judgement calls, centred so state totals hold |
 | HPI beta = SA4 beta with small noise, not tied to price | Evidence is mixed: in 2017-19 dearer suburbs fell most, in other downturns cheaper ones did | Local price sensitivity is not differentiated systematically |
 | Equal SA2 dwelling weights (default) | ABS designs SA2s to have broadly similar populations | Use Census dwelling counts for realism |
 | Interior point, not centroid | A centroid can fall outside a coastal or crescent-shaped area | Not a property location |
@@ -146,10 +149,21 @@ Why the synthetic SA2 drivers look the way they do:
 
 Replacing synthetic drivers with real data: pass
 `--inputs real_sa2.csv` to `build_sa2_areas.py`, keyed on `sa2_code`, with any of
-`dwellings` (ABS Census dwelling counts), `median_price` (suburb medians mapped to SA2)
-and `unemployment_rate` (Jobs and Skills Australia Small Area Labour Markets). The
+`dwellings` (ABS Census dwelling counts), `median_price` (suburb medians mapped to SA2),
+`unemployment_rate` (Jobs and Skills Australia Small Area Labour Markets) and
+`median_age` (ABS Census; sets maturity). The
 `source` column of `sa2_areas` records what was real and what was synthetic, so a
 reviewer can always tell.
+
+**Why maturity matters for stress testing: risk layering.** In a real book the
+risks are not independent. Young first home buyers on recent, high-LVR loans have
+had little time to build equity, and they cluster in outer suburbs that also have
+higher unemployment. A shock that raises unemployment and cuts prices hits the
+same borrowers twice. The validation report's "risk layering by suburb maturity"
+table shows this: on a test geography, the least established fifth of suburbs had
+41% first home buyers, mean LVR 0.65 and 5.9% unemployment, and 22% of their
+balance ended up stressed with LVR above 90% in the severe scenario. The most
+established fifth had 10%, 0.46, 4.3% and 12%.
 
 Honest caveat for interviews: unless you supply real inputs, the SA2 differences are
 *designed*, not observed. They are there so the stress engine has realistic
@@ -181,17 +195,14 @@ variation that is more than noise. On a 160-SA2 test geography:
 | Map | Signal beyond noise | Why |
 |---|---|---|
 | Average balance | ~99% | driven directly by SA2 price levels |
-| Negative equity at severe trough | ~70% | driven by SA2 house-price sensitivity and current LVR |
-| LVR > 80% today | ~0% | pure noise: see below |
+| Negative equity at severe trough | ~95% | driven by SA2 house-price sensitivity and current LVR |
+| LVR > 80% today | ~0% before suburb maturity was added, ~94% after | see below |
 
-**Why LVR > 80% shows no suburb pattern (a real modelling gap).** In the generator,
-a dearer suburb scales up both the property value and the loan, so LVR does not depend
-on where the loan is. Today's LVR depends on the origination LVR, first home buyer
-status and vintage, and none of those vary by SA2 yet. In real books they do: outer
-growth suburbs have more first home buyers and more recent, higher-LVR loans than
-established inner suburbs. Making first-home-buyer share and vintage mix depend on the
-SA2 would fix this. Until then, an LVR map by suburb is noise and should be presented
-as such.
+**Why LVR > 80% first showed no suburb pattern.** A dearer suburb scales up both the
+property value and the loan, so price alone does not change LVR. Today's LVR depends
+on origination LVR, first home buyer status and vintage, which at first did not vary
+by SA2. Suburb maturity (above) now drives those, so LVR varies by suburb as it does
+in real books. The noise check is how we found the gap: worth telling in an interview.
 
 Boundaries: ABS ASGS Edition 3 (2021), © Commonwealth of Australia, CC BY 4.0.
 

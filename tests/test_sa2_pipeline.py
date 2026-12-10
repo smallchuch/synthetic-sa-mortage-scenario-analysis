@@ -85,6 +85,8 @@ def test_sa2_drivers_average_back_to_sa4_calibration(points):
         assert abs((g.hpi_beta * w).sum() / w.sum() - r.hpi_beta) < 1e-2
         assert abs((g.unemployment_rate_now * w).sum() / w.sum() - r.unemployment_rate_now) < 1e-2
         assert g.price_rel.std() > 0  # SA2s genuinely differ
+    w = a.dwelling_weight
+    assert abs((a.maturity * w).sum() / w.sum()) < 1e-2  # standardised: mean 0
     pd.testing.assert_frame_equal(a, build_sa2_areas.build(points.sample(frac=1, random_state=3)))
 
 
@@ -138,3 +140,14 @@ def test_signal_share_separates_real_pattern_from_noise():
     real = noise.assign(lvr80=(rng.random(n) < np.repeat(np.linspace(0.05, 0.5, 30), n // 30)).astype(float))
     assert choropleth.signal_share(noise, "lvr80") < 0.3
     assert choropleth.signal_share(real, "lvr80") > 0.8
+
+
+def test_young_suburbs_get_younger_higher_lvr_borrowers(db):
+    con = sqlite3.connect(db)
+    v = pd.read_sql("select v.primary_age, v.first_home_buyer, v.current_lvr, s.maturity "
+                    "from v_loan_book v join sa2_areas s using (sa2_code)", con)
+    con.close()
+    young, old = v[v.maturity < -0.5], v[v.maturity > 0.5]
+    assert young.primary_age.mean() < old.primary_age.mean() - 3
+    assert young.first_home_buyer.mean() > old.first_home_buyer.mean()
+    assert young.current_lvr.mean() > old.current_lvr.mean()
