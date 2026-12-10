@@ -13,8 +13,14 @@ Calibration anchors (approximate, public sources, Dec 2026):
   - Adelaide repayments ~57.5% of median household income (Domain, Nov 2026).
 All parameters are in the CONFIG block and are meant to be tuned.
 
-Usage (from the repo root):
-  python data_generation/generate_sa_mortgages.py [--n 50000] [--seed 20261210] [--out output]
+Geography: every loan sits in an ABS SA2 (suburb-sized area). The SA2's own
+price level, house-price sensitivity and unemployment rate (from
+output/sa2_areas.csv, built by build_sa2_areas.py) drive the loan. SA4 is kept
+only as a rollup and as the calibration anchor the SA2 drivers average to.
+
+Usage (from the repo root, after build_sa2_areas.py):
+  python data_generation/generate_sa_mortgages.py [--n 50000] [--seed 20261210]
+      [--sa2-areas output/sa2_areas.csv] [--out output]
 """
 import argparse
 import os
@@ -32,8 +38,10 @@ CASH_RATE_NOW = 4.85
 SA_UNEMPLOYMENT_NOW = 4.7
 ADELAIDE_MEDIAN_DWELLING_NOW = 820_000  # assumption; tune to latest Cotality
 
-# SA4 regions: share of loans, price relative to Adelaide median,
+# SA4 calibration anchors: share of loans, price relative to Adelaide median,
 # house-price beta (sensitivity to state HPI shock), unemployment now.
+# The SA2 drivers in sa2_areas.csv are drawn so their dwelling-weighted SA4
+# averages equal these values; the loan book itself is driven at SA2 level.
 REGIONS = pd.DataFrame([
     # code, name, share, price_rel, hpi_beta, unemp_now, metro
     (401, "Adelaide - Central and Hills", 0.17, 1.40, 0.90, 3.9, 1),
@@ -131,7 +139,15 @@ def month_diff(y1, m1, y2, m2):
 # ----------------------------------------------------------------------------
 # generator
 # ----------------------------------------------------------------------------
-def generate(n, seed):
+def sa2_loan_probs(sa2_areas):
+    """P(loan in SA2) = SA4 loan share x SA2's share of the SA4's dwellings."""
+    a = sa2_areas.sort_values("sa2_code").merge(REGIONS[["region_code", "loan_share"]], left_on="sa4_code", right_on="region_code")
+    within = a.dwelling_weight / a.groupby("sa4_code").dwelling_weight.transform("sum")
+    p = (a.loan_share * within).to_numpy(float)
+    return a, p / p.sum()
+
+
+def generate(n, seed, sa2_areas):
     rng = np.random.default_rng(seed)
     now_t = frac_year(AS_OF)
     hpi_now = interp(HPI_POINTS, now_t)
@@ -147,8 +163,10 @@ def generate(n, seed):
     seasoning = month_diff(oy, om, AS_OF.year, AS_OF.month)
 
     # --- region, dwelling, purpose ------------------------------------------
-    reg_idx = rng.choice(len(REGIONS), size=n, p=REGIONS.loan_share / REGIONS.loan_share.sum())
-    reg = REGIONS.iloc[reg_idx].reset_index(drop=True)
+    # Each loan is placed in an SA2; `reg` then carries that SA2's own drivers.
+    areas, p_sa2 = sa2_loan_probs(sa2_areas)
+    reg_idx = rng.choice(len(areas), size=n, p=p_sa2)
+    reg = areas.iloc[reg_idx].reset_index(drop=True)
     is_metro = reg.is_metro.values == 1
     p_unit = np.where(is_metro, 0.22, 0.06)
     dwelling = np.where(rng.random(n) < p_unit, "Unit/Apartment",
@@ -316,7 +334,8 @@ def generate(n, seed):
         "first_home_buyer": fhb.astype(int),
     })
     properties = pd.DataFrame({
-        "property_id": prop_ids, "region_code": reg.region_code.values, "postcode": postcode,
+        "property_id": prop_ids, "sa2_code": reg.sa2_code.values, "region_code": reg.region_code.values,
+        "postcode": postcode,
         "dwelling_type": dwelling, "valuation_at_origination": orig_value,
         "valuation_date_origination": orig_date, "current_indexed_valuation": current_value,
     })
@@ -352,7 +371,7 @@ def synth_postcodes(rng, region_codes):
     return out
 
 
-def scenario_tables():
+def scenario_tables(sa2_areas):
     scen = pd.DataFrame(SCENARIOS, columns=["scenario_id", "name", "description",
                                             "peak_cash_rate_change_bp", "peak_sa_hpi_change",
                                             "peak_sa_unemployment_rate", "quarters_to_peak"])
@@ -376,23 +395,26 @@ def scenario_tables():
                          "sa_hpi_change_from_now": round(hpi, 4),
                          "sa_unemployment_rate": round(unemp, 2)})
     paths = pd.DataFrame(rows)
-    # regional HPI path = state path * region beta
-    reg_rows = []
-    for r in REGIONS.itertuples():
-        reg_rows.append(paths.assign(region_code=r.region_code,
-                                     region_hpi_change_from_now=(paths.sa_hpi_change_from_now * r.hpi_beta).round(4),
-                                     region_unemployment_rate=(paths.sa_unemployment_rate + (r.unemployment_rate_now - SA_UNEMPLOYMENT_NOW) * (paths.sa_unemployment_rate / SA_UNEMPLOYMENT_NOW)).round(2))
-                        [["scenario_id", "quarter", "region_code", "region_hpi_change_from_now", "region_unemployment_rate"]])
-    return scen, paths, pd.concat(reg_rows, ignore_index=True)
+    # SA2 paths: local HPI = state HPI x SA2 beta; local unemployment keeps its
+    # gap to the state rate, scaled up in proportion as the state rate rises.
+    a = sa2_areas[["sa2_code", "hpi_beta", "unemployment_rate_now"]]
+    g = paths[["scenario_id", "quarter", "sa_hpi_change_from_now", "sa_unemployment_rate"]].merge(a, how="cross")
+    sa2_paths = pd.DataFrame({
+        "scenario_id": g.scenario_id, "quarter": g.quarter, "sa2_code": g.sa2_code,
+        "sa2_hpi_change_from_now": (g.sa_hpi_change_from_now * g.hpi_beta).round(4),
+        "sa2_unemployment_rate": (g.sa_unemployment_rate + (g.unemployment_rate_now - SA_UNEMPLOYMENT_NOW)
+                                  * (g.sa_unemployment_rate / SA_UNEMPLOYMENT_NOW)).round(2),
+    })
+    return scen, paths, sa2_paths
 
 
-def write_outputs(out, loans, borrowers, properties):
+def write_outputs(out, loans, borrowers, properties, sa2_areas):
     os.makedirs(out, exist_ok=True)
-    scen, paths, reg_paths = scenario_tables()
+    scen, paths, sa2_paths = scenario_tables(sa2_areas)
     industries = INDUSTRIES.rename(columns={"share": "borrower_share"})
-    tables = {"regions": REGIONS, "industries": industries, "borrowers": borrowers,
+    tables = {"regions": REGIONS, "sa2_areas": sa2_areas, "industries": industries, "borrowers": borrowers,
               "properties": properties, "loans": loans, "scenarios": scen,
-              "scenario_paths": paths, "scenario_region_paths": reg_paths}
+              "scenario_paths": paths, "scenario_sa2_paths": sa2_paths}
     db = os.path.join(out, "sa_mortgages.sqlite")
     if os.path.exists(db):
         os.remove(db)
@@ -411,13 +433,17 @@ def write_outputs(out, loans, borrowers, properties):
 SCHEMA_SQL = """
 CREATE TABLE regions (region_code INTEGER PRIMARY KEY, region_name TEXT, loan_share REAL,
   price_rel REAL, hpi_beta REAL, unemployment_rate_now REAL, is_metro INTEGER);
+CREATE TABLE sa2_areas (sa2_code TEXT PRIMARY KEY, sa2_name TEXT,
+  sa4_code INTEGER REFERENCES regions(region_code), sa2_lat REAL, sa2_lon REAL, dwelling_weight REAL,
+  price_rel REAL, hpi_beta REAL, unemployment_rate_now REAL, is_metro INTEGER, source TEXT);
 CREATE TABLE industries (industry TEXT PRIMARY KEY, borrower_share REAL, unemployment_beta REAL);
 CREATE TABLE borrowers (borrower_id TEXT PRIMARY KEY, num_borrowers INTEGER, primary_age INTEGER,
   dependants INTEGER, employment_type TEXT, industry TEXT REFERENCES industries(industry),
   unemployment_sensitivity REAL, gross_income_at_origination REAL, gross_income_current REAL,
   rental_income_annual REAL, other_debt_balance REAL, liquid_savings REAL, credit_score INTEGER,
   first_home_buyer INTEGER);
-CREATE TABLE properties (property_id TEXT PRIMARY KEY, region_code INTEGER REFERENCES regions(region_code),
+CREATE TABLE properties (property_id TEXT PRIMARY KEY, sa2_code TEXT NOT NULL REFERENCES sa2_areas(sa2_code),
+  region_code INTEGER REFERENCES regions(region_code),
   postcode INTEGER, dwelling_type TEXT, valuation_at_origination REAL, valuation_date_origination TEXT,
   current_indexed_valuation REAL);
 CREATE TABLE loans (loan_id TEXT PRIMARY KEY, borrower_id TEXT REFERENCES borrowers(borrower_id),
@@ -435,22 +461,24 @@ CREATE TABLE scenarios (scenario_id TEXT PRIMARY KEY, name TEXT, description TEX
 CREATE TABLE scenario_paths (scenario_id TEXT REFERENCES scenarios(scenario_id), quarter INTEGER,
   period TEXT, cash_rate REAL, sa_hpi_change_from_now REAL, sa_unemployment_rate REAL,
   PRIMARY KEY (scenario_id, quarter));
-CREATE TABLE scenario_region_paths (scenario_id TEXT, quarter INTEGER, region_code INTEGER,
-  region_hpi_change_from_now REAL, region_unemployment_rate REAL,
-  PRIMARY KEY (scenario_id, quarter, region_code));
+CREATE TABLE scenario_sa2_paths (scenario_id TEXT, quarter INTEGER, sa2_code TEXT,
+  sa2_hpi_change_from_now REAL, sa2_unemployment_rate REAL,
+  PRIMARY KEY (scenario_id, quarter, sa2_code));
 CREATE INDEX ix_loans_borrower ON loans(borrower_id);
 CREATE INDEX ix_loans_property ON loans(property_id);
 CREATE INDEX ix_props_region ON properties(region_code);
+CREATE INDEX ix_props_sa2 ON properties(sa2_code);
 """
 
 VIEWS_SQL = """
 CREATE VIEW v_loan_book AS
 SELECT l.*, b.num_borrowers, b.primary_age, b.employment_type, b.industry, b.unemployment_sensitivity,
        b.gross_income_current, b.rental_income_annual, b.other_debt_balance, b.liquid_savings,
-       b.credit_score, b.first_home_buyer, p.region_code, r.region_name, p.postcode, p.dwelling_type,
+       b.credit_score, b.first_home_buyer, p.sa2_code, s.sa2_name, s.sa2_lat, s.sa2_lon,
+       p.region_code, r.region_name, p.postcode, p.dwelling_type,
        p.valuation_at_origination, p.current_indexed_valuation
 FROM loans l JOIN borrowers b USING (borrower_id) JOIN properties p USING (property_id)
-JOIN regions r USING (region_code);
+JOIN sa2_areas s USING (sa2_code) JOIN regions r USING (region_code);
 """
 
 
@@ -458,8 +486,11 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--n", type=int, default=50_000)
     ap.add_argument("--seed", type=int, default=20261210)
+    ap.add_argument("--sa2-areas", default=os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "output", "sa2_areas.csv"),
+                    help="SA2 driver table from build_sa2_areas.py")
     ap.add_argument("--out", default=os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "output"))
     a = ap.parse_args()
-    loans, borrowers, properties = generate(a.n, a.seed)
-    db, _ = write_outputs(a.out, loans, borrowers, properties)
+    sa2_areas = pd.read_csv(a.sa2_areas, dtype={"sa2_code": str})
+    loans, borrowers, properties = generate(a.n, a.seed, sa2_areas)
+    db, _ = write_outputs(a.out, loans, borrowers, properties, sa2_areas)
     print("wrote", db, len(loans), "loans")

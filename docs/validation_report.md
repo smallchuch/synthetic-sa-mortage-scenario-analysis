@@ -1,5 +1,7 @@
 # Validation report: synthetic SA mortgage book
 
+> **Out of date.** This report is from the earlier SA4-driven version of the book. Regenerate it with the Quick start in the README (step 4) and commit the result.
+
 As at 2026-11-30. 50,000 loans, total balance $19.01bn.
 
 ## Portfolio profile
