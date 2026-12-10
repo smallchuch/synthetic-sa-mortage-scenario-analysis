@@ -1,0 +1,20 @@
+# Generated outputs: rebuild with the commands in README.md (fixed seed)
+output/
+*.sqlite
+*.sqlite-journal
+
+# Downloaded ABS boundaries (large; re-downloaded or cached by mapping/abs_boundaries.py)
+data/
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+.ipynb_checkpoints/
+
+# OS / editor
+.DS_Store
+.vscode/
+.idea/
