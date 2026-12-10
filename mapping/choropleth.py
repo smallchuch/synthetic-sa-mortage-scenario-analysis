@@ -1,4 +1,7 @@
-"""Example choropleths of the synthetic loan book by SA4 and by SA2.
+"""Example choropleths of the synthetic loan book by SA2 (default) or SA4.
+
+SA2 is the project's primary geography. SA4 is a rollup of SA2s, kept for
+summary tables and because the loan book was originally calibrated at SA4.
 
 A choropleth shades each area by a number. Two rules keep it honest:
   - Map a rate or average, not a count. Counts mostly show where areas are
@@ -8,11 +11,11 @@ A choropleth shades each area by a number. Two rules keep it honest:
     showing a noisy percentage.
 
 Outputs (PNG) to output/maps/:
-  lvr80_by_sa4.png          the 7 SA4s
-  lvr80_by_sa2.png          all SA2s, with a Greater Adelaide inset panel
+  lvr80_by_sa2.png          all SA2s, with a Greater Adelaide panel (default)
+  lvr80_by_sa4.png          the 7 SA4s (--level sa4 or --level both)
 
 Usage (from the repo root, after mapping/assign_sa2.py):
-  python mapping/choropleth.py --db output/sa_mortgages.sqlite
+  python mapping/choropleth.py --db output/sa_mortgages.sqlite [--level sa2|sa4|both]
 """
 from __future__ import annotations
 
@@ -114,12 +117,16 @@ def main(argv=None):
     ap.add_argument("--db", default="output/sa_mortgages.sqlite")
     ap.add_argument("--sa2-file")
     ap.add_argument("--out-dir", default="output/maps")
+    ap.add_argument("--level", choices=["sa2", "sa4", "both"], default="sa2",
+                    help="SA2 is the primary geography; SA4 is a rollup of SA2s")
     a = ap.parse_args(argv)
     os.makedirs(a.out_dir, exist_ok=True)
     sa2 = load_sa2(a.sa2_file)
     con = sqlite3.connect(a.db)
-    plot_sa4(sa4_from_sa2(sa2), metric_by(con, "sa4"), os.path.join(a.out_dir, "lvr80_by_sa4.png"))
-    plot_sa2(sa2, metric_by(con, "sa2"), os.path.join(a.out_dir, "lvr80_by_sa2.png"))
+    if a.level in ("sa2", "both"):
+        plot_sa2(sa2, metric_by(con, "sa2"), os.path.join(a.out_dir, "lvr80_by_sa2.png"))
+    if a.level in ("sa4", "both"):
+        plot_sa4(sa4_from_sa2(sa2), metric_by(con, "sa4"), os.path.join(a.out_dir, "lvr80_by_sa4.png"))
     con.close()
     print("wrote maps to", a.out_dir)
 

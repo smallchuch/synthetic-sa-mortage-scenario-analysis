@@ -89,5 +89,7 @@ def test_end_to_end_tables_and_maps(db, sa2_file, tmp_path, monkeypatch):
     assert n_props == n_geo == 3000
     out = tmp_path / "maps"
     choropleth.main(["--db", db, "--sa2-file", sa2_file, "--out-dir", str(out)])
+    assert (out / "lvr80_by_sa2.png").exists() and not (out / "lvr80_by_sa4.png").exists()
+    choropleth.main(["--db", db, "--sa2-file", sa2_file, "--out-dir", str(out), "--level", "both"])
     assert (out / "lvr80_by_sa4.png").stat().st_size > 10_000
     assert (out / "lvr80_by_sa2.png").stat().st_size > 10_000
