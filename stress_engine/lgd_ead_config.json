@@ -1,0 +1,37 @@
+{
+  "_about": "Settings for the PLACEHOLDER EAD and LGD models in stress_engine/lgd_ead.py. Not estimated from loss data: every number is a judgement call with a 'why' note. EAD and LGD are worked out for every loan in every quarter, as if the loan defaulted in that quarter; Stage 4 weights them by the chance it actually defaults then.",
+  "ead": {
+    "months_of_arrears_capitalised": 3,
+    "redraw_ccf": 0.75,
+    "offset_netting": false,
+    "_why": {
+      "months_of_arrears_capitalised": "Default is 90+ days past due, so by the time a loan counts as defaulted roughly three monthly repayments have been missed. The principal part was never paid (the balance stopped amortising) and the interest part has been added to the balance. EAD = the start-of-quarter scheduled balance plus three months of interest at the stressed rate.",
+      "redraw_ccf": "Credit conversion factor on undrawn redraw. Borrowers heading for trouble draw down prepaid funds first, so most of it is drawn before default. 75% is a judgement; regulatory CCFs for committed facilities sit in the same range.",
+      "offset_netting": "Offset deposits are NOT netted off the exposure. A borrower in trouble spends their offset money first, and the bank cannot count on it being there at default. Netting would understate EAD for the 40% of loans with an offset."
+    }
+  },
+  "lgd": {
+    "workout_quarters": 4,
+    "forced_sale_discount": {"House": 0.10, "Townhouse": 0.12, "Unit/Apartment": 0.15},
+    "sale_costs_share_of_price": 0.03,
+    "holding_costs_share_of_value_per_year": 0.02,
+    "discount_rate_premium": 0.0,
+    "possession": {"intercept": -0.85, "lvr_slope": 6.0, "lvr_pivot": 0.80},
+    "cure_loss_rate": 0.01,
+    "lmi_claim_paid_share": 0.85,
+    "home_guarantee_max_share_of_value": 0.15,
+    "lgd_floor": 0.0,
+    "_why": {
+      "workout_quarters": "Time from default (90+ days) to the sale settling: hardship talks, default notice, court or possession, marketing, settlement. About 12 months is a judgement for Australian mortgagee sales; it is longer in a downturn, which this model ignores. The property is valued at the scenario's house-price level in the quarter of sale, so a deeper or later trough hurts more. After quarter 12 the last quarter's level is held flat.",
+      "forced_sale_discount": "Mortgagee sales sell below the indexed value: the property is vacant or run-down, the sale is rushed and buyers know it. Units get a bigger haircut (thinner buyer pool, strata issues). Judgement calls; US studies of foreclosure sales find larger discounts (about 27% in Campbell, Giglio and Pathak, 2011), but US loans are often non-recourse and foreclosures more damaged.",
+      "sale_costs_share_of_price": "Agent commission, advertising, conveyancing and legal costs of the sale, as a share of the sale price.",
+      "holding_costs_share_of_value_per_year": "Council and water rates, insurance, maintenance, securing the property and enforcement legal costs while the lender holds it, per year of the workout.",
+      "discount_rate_premium": "Recoveries arrive about a year after default, so they are discounted back at the loan's own (stressed) interest rate plus this premium. Discounting is how the foregone interest during the workout enters the loss. Basel asks for an economic loss, which means discounting.",
+      "possession": "Not every default ends in a forced sale: many borrowers catch up (cure), refinance or sell voluntarily. The chance of a forced sale rises with LVR at default, because a borrower with equity can sell and clear the loan. P(sale) = 1 / (1 + exp(-(intercept + lvr_slope x (LVR - lvr_pivot)))) gives 30% at LVR 80%, 59% at LVR 100% and 11% at LVR 60%.",
+      "cure_loss_rate": "When the default cures, the loss is small: collection costs and a few months of late interest. 1% of EAD is a judgement.",
+      "lmi_claim_paid_share": "Loans with lenders mortgage insurance get the shortfall paid by the insurer. 85% of the claim is assumed paid: claims are trimmed for policy breaches, and in a severe scenario the insurer itself is under strain. The gross (before LMI) and net (after LMI) LGD are both reported.",
+      "home_guarantee_max_share_of_value": "Home Guarantee Scheme loans: the government guarantees the part of the loan above 80% LVR, up to 15% of the property value at origination. The guarantor is the Commonwealth, so the claim is assumed paid in full.",
+      "lgd_floor": "Off (0) for this economic view. Regulatory capital applies a floor to mortgage LGD (APS 113 for IRB banks) because low observed losses in good years understate a downturn. Set to 0.10 to see the regulatory-style view."
+    }
+  }
+}
