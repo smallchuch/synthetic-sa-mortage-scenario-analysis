@@ -65,6 +65,8 @@ BOOK_COLUMNS = [
     "arrears_bucket", "hardship_flag", "gross_income_current", "liquid_savings", "credit_score",
     "employment_type", "unemployment_sensitivity", "first_home_buyer", "current_indexed_valuation",
     "sa2_code", "sa2_name", "region_code", "region_name",
+    # used by Stage 3 (LGD and EAD)
+    "dwelling_type", "lmi_insured", "home_guarantee_scheme", "lvr_at_origination", "valuation_at_origination",
 ]
 
 # Driver columns every PD model can rely on (one row per loan per quarter).
