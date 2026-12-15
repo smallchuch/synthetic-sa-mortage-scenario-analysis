@@ -119,6 +119,7 @@ class CapitalSettings:
     buffer_floor_ratio: float = 0.0925
     minimum_ratio: float = 0.045
     pre_provision_profit_rate_pa: float = 0.0
+    pay_out_above_start: bool = False
 
     @classmethod
     def from_config(cls, path: str = DEFAULT_EL_CONFIG, **overrides) -> "CapitalSettings":
@@ -168,7 +169,11 @@ def risk_weights(f: pd.DataFrame, s: CapitalSettings, pd_today_q: pd.Series,
 
 
 def capital_path(f: pd.DataFrame, s: CapitalSettings, starting_rwa: float, protection: str = "net") -> pd.DataFrame:
-    """CET1 ratio each quarter: (starting capital - cumulative loss + cumulative profit) / RWA."""
+    """CET1 ratio each quarter: (starting capital - cumulative loss + cumulative profit) / RWA.
+
+    With `pay_out_above_start`, any capital above the starting ratio is paid out as dividends each
+    quarter, so profit rebuilds capital only after losses have pushed the ratio down (a bank managing
+    to a target). Without it every dollar of profit is retained and the ratio drifts up over time."""
     cet1_0 = s.starting_cet1_ratio * starting_rwa
     g = f.groupby("quarter")
     out = pd.DataFrame({
@@ -177,12 +182,24 @@ def capital_path(f: pd.DataFrame, s: CapitalSettings, starting_rwa: float, prote
         "el": g[f"el_{protection}"].sum(),
     }).reset_index()
     out["profit"] = out.performing_balance * s.pre_provision_profit_rate_pa / 4
-    out["cet1"] = cet1_0 - out.el.cumsum() + out.profit.cumsum()
+    if s.pay_out_above_start:
+        cet1, kept, paid = cet1_0, [], []
+        for pr, loss, rwa in zip(out.profit, out.el, out.rwa):
+            cet1 += pr - loss
+            d = max(0.0, cet1 - s.starting_cet1_ratio * rwa)
+            cet1 -= d
+            kept.append(cet1)
+            paid.append(d)
+        out["cet1"], out["dividends"] = kept, paid
+    else:
+        out["cet1"] = cet1_0 - out.el.cumsum() + out.profit.cumsum()
+        out["dividends"] = 0.0
     out["cet1_ratio"] = out.cet1 / out.rwa
     out["rwa_change_from_start"] = out.rwa / starting_rwa - 1
     out["capital_used_by_losses"] = out.el.cumsum() / cet1_0
     start = pd.DataFrame([{"quarter": 0, "rwa": starting_rwa, "cet1": cet1_0, "cet1_ratio": s.starting_cet1_ratio,
-                           "rwa_change_from_start": 0.0, "capital_used_by_losses": 0.0, "el": 0.0, "profit": 0.0}])
+                           "rwa_change_from_start": 0.0, "capital_used_by_losses": 0.0, "el": 0.0, "profit": 0.0,
+                           "dividends": 0.0}])
     return pd.concat([start, out], ignore_index=True)
 
 

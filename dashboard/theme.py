@@ -28,6 +28,13 @@ CSS = """
   [data-testid="stBaseButton-segmented_control"], [data-testid="stBaseButton-segmented_controlActive"] {
       border-radius:999px !important; border:1px solid #d6d1c8 !important; margin-right:6px; background:#fbfaf7; padding:2px 14px; }
   [data-testid="stButtonGroup"] > div { gap:0; }
+  /* newer Streamlit: segmented-control buttons carry data-variant and aria-checked */
+  [data-testid="stButtonGroup"] [role="radiogroup"] { gap:6px; }
+  [data-testid="stButtonGroup"] button[data-variant="segmented_control"] { border-radius:999px !important;
+      border:1px solid #d6d1c8 !important; background:#fbfaf7 !important; padding:2px 16px; margin:0 !important; }
+  [data-testid="stButtonGroup"] button[data-variant="segmented_control"][aria-checked="true"] {
+      background:#2f2f2f !important; border-color:#2f2f2f !important; }
+  [data-testid="stButtonGroup"] button[data-variant="segmented_control"][aria-checked="true"] p { color:#fff !important; }
   [data-testid="stBaseButton-segmented_controlActive"] { background:#2f2f2f !important; border-color:#2f2f2f !important; }
   [data-testid="stBaseButton-segmented_controlActive"] p { color:#fff !important; }
   [data-baseweb="select"] > div { background:transparent; border-color:#d6d1c8; border-radius:999px; }
