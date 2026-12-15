@@ -25,7 +25,9 @@ BOX = 1000.0  # every view is projected into a 1000 x 1000 SVG box
 METRICS = {
     "loss_rate": ("Loss rate", "pct2", "Money lost so far, after mortgage insurance and sale of the home, "
                   "as a share of the area's lending today.", "high_bad"),
-    "loss_m": ("Loss $", "money", "Money lost so far in the area, $ millions, after insurance and sale.", "high_bad"),
+    "pl_m": ("P&L $", "pl", "What the area's loans have earned so far after credit losses, $ millions: the "
+             "margin before losses (the Profit setting in Capital) minus money lost. Purple = profit, red = loss, "
+             "white = break-even. The other measures here are credit loss only.", "high_good"),
     "default_rate": ("Default rate", "pct1", "Share of the area's loans expected to have defaulted "
                      "(90+ days behind) by this quarter.", "high_bad"),
     "lgd": ("Loss per default", "pct1", "LGD: the share of a defaulted loan's balance that is lost after the "
@@ -40,7 +42,7 @@ METRICS = {
               "get hit harder as state unemployment rises.", "high_bad"),
 }
 TOTALS = {  # portfolio readouts on the right of the map
-    "profit_m": ("Profit after losses", "money", "Earnings so far after credit losses, $ millions: the book's "
+    "profit_m": ("Profit after losses", "absmoney", "Profit (or, once losses outrun income, loss) so far after credit losses, $ millions: the book's "
                  "margin before losses (the Profit setting, % of performing lending a year) minus money lost. "
                  "A loan book earns its margin every quarter, so it makes money unless losses outrun it."),
     "loss_m": ("Loss so far", "money", "Total money lost across the book so far, $ millions, net of "
@@ -94,21 +96,27 @@ def shapes(areas: pd.DataFrame) -> dict:
 # ----------------------------------------------------------------------------
 # Per-SA2 and portfolio frames (quarter 0 = today, then 1..12)
 # ----------------------------------------------------------------------------
-def _cum_frames(f: pd.DataFrame, key, start: pd.DataFrame) -> pd.DataFrame:
-    """Cumulative metrics per key and quarter, with a quarter-0 row of 'today'."""
-    f = f.assign(lvr_w=f.lvr * f.balance)
-    g = f.groupby([key, "quarter"])[["default_in_q", "defaulted_ead", "el_net", "lvr_w", "balance"]].sum()
-    cum = g[["default_in_q", "defaulted_ead", "el_net"]].groupby(level=0).cumsum()
+def _cum_frames(f: pd.DataFrame, key, start: pd.DataFrame, profit_rate: float = 0.0) -> pd.DataFrame:
+    """Cumulative metrics per key and quarter, with a quarter-0 row of 'today'.
+
+    Income uses the same rule as the engine's capital path (expected_loss.capital_path): the
+    profit rate a year on the balance still performing at the start of each quarter, so the
+    areas' profit adds up exactly to the book's profit after losses."""
+    f = f.assign(lvr_w=f.lvr * f.balance,
+                 income=(f.survival + f.default_in_q) * f.balance * profit_rate / 4)
+    g = f.groupby([key, "quarter"])[["default_in_q", "defaulted_ead", "el_net", "income", "lvr_w", "balance"]].sum()
+    cum = g[["default_in_q", "defaulted_ead", "el_net", "income"]].groupby(level=0).cumsum()
     t = cum.join(g[["lvr_w", "balance"]]).reset_index().merge(start, on=key)
     t["loss_rate"] = t.el_net / t.start_bal
     t["loss_m"] = t.el_net / 1e6
+    t["pl_m"] = (t.income - t.el_net) / 1e6
     t["default_rate"] = t.default_in_q / t.loans
     t["lgd"] = np.where(t.defaulted_ead > 0, t.el_net / t.defaulted_ead.where(t.defaulted_ead > 0), np.nan)
     t["ead_m"] = t.defaulted_ead / 1e6
     t["lvr"] = t.lvr_w / t.balance
-    q0 = start.assign(quarter=0, loss_rate=0.0, loss_m=0.0, default_rate=0.0, lgd=np.nan, ead_m=0.0,
+    q0 = start.assign(quarter=0, loss_rate=0.0, loss_m=0.0, pl_m=0.0, default_rate=0.0, lgd=np.nan, ead_m=0.0,
                       lvr=start.lvr0)
-    cols = [key, "quarter", "loss_rate", "loss_m", "default_rate", "lgd", "ead_m", "lvr"]
+    cols = [key, "quarter", "loss_rate", "loss_m", "pl_m", "default_rate", "lgd", "ead_m", "lvr"]
     return pd.concat([q0[cols], t[cols]]).sort_values([key, "quarter"])
 
 
@@ -116,8 +124,9 @@ def _r(v, nd=5):
     return None if v is None or (isinstance(v, float) and not np.isfinite(v)) else round(float(v), nd)
 
 
-def frames(res, paths: pd.DataFrame, setup, name: str) -> dict:
-    """Everything the browser needs for one scenario."""
+def frames(res, paths: pd.DataFrame, setup, name: str, profit_rate: float = 0.0) -> dict:
+    """Everything the browser needs for one scenario. `profit_rate`: the margin before losses,
+    a year (CapitalSettings.pre_provision_profit_rate_pa), for the profit / loss metric."""
     f = res.loan_quarter
     f = f.assign(sa2_code=f.sa2_code.astype(str))
     # starting point = the loans the engine projects (quarter 1 balance), as in the engine's loss rate
@@ -125,7 +134,7 @@ def frames(res, paths: pd.DataFrame, setup, name: str) -> dict:
     q1 = q1.assign(lvr_w=q1.current_lvr * q1.balance)
     start = q1.groupby("sa2_code").agg(loans=("loan_id", "size"), start_bal=("balance", "sum"), lvr_w=("lvr_w", "sum"))
     start["lvr0"] = start.lvr_w / start.start_bal
-    sa2 = _cum_frames(f, "sa2_code", start.reset_index()[["sa2_code", "loans", "start_bal", "lvr0"]])
+    sa2 = _cum_frames(f, "sa2_code", start.reset_index()[["sa2_code", "loans", "start_bal", "lvr0"]], profit_rate)
 
     # local macro paths (same spreading rule as the engine) with today's values at quarter 0
     a = setup.anchors
@@ -144,8 +153,8 @@ def frames(res, paths: pd.DataFrame, setup, name: str) -> dict:
 
     tot_start = pd.DataFrame({"k": [0], "loans": [len(q1)], "start_bal": [q1.balance.sum()],
                               "lvr0": [q1.lvr_w.sum() / q1.balance.sum()]})
-    tot = _cum_frames(f.assign(k=0), "k", tot_start)
-    totals = {m: [_r(v) for v in tot[m]] for m in ("loss_rate", "loss_m", "default_rate", "lgd", "lvr")}
+    tot = _cum_frames(f.assign(k=0), "k", tot_start, profit_rate)
+    totals = {m: [_r(v) for v in tot[m]] for m in ("loss_rate", "loss_m", "pl_m", "default_rate", "lgd", "lvr")}
     cap = res.capital.sort_values("quarter")
     totals["cet1"] = [_r(v) for v in cap.cet1_ratio]
     totals["profit_m"] = [_r(v) for v in (cap.profit - cap.el).cumsum() / 1e6]
@@ -155,6 +164,9 @@ def frames(res, paths: pd.DataFrame, setup, name: str) -> dict:
         fac[v] = [_r(a.start[v], 4)] + [_r(x, 4) for x in paths.sort_values("quarter")[v]]
     return {"name": name, "sa2": by, "totals": totals, "factors": fac,
             "loans": {str(k): int(n) for k, n in start.loans.items()}}
+
+
+ZERO_CENTRED = {"pl_m"}  # white = break-even, not "typical under Baseline"
 
 
 def _scale(key: str, good_high: bool, baseline: dict, *frames: dict) -> dict:
@@ -169,6 +181,8 @@ def _scale(key: str, good_high: bool, baseline: dict, *frames: dict) -> dict:
     with warnings.catch_warnings():  # quarters with no value anywhere (LGD today) stay empty
         warnings.simplefilter("ignore", RuntimeWarning)
         neutral = np.nanmedian(base, axis=0) if np.isfinite(base).any() else np.full(base.shape[1], np.nan)
+    if key in ZERO_CENTRED:
+        neutral = np.zeros(base.shape[1])
     sign = -1.0 if good_high else 1.0  # positive deviation = worse
     dev = []
     for d in frames:
@@ -182,7 +196,7 @@ def _scale(key: str, good_high: bool, baseline: dict, *frames: dict) -> dict:
     tiny = 1e-6
     return {"neutral": [None if not np.isfinite(x) else round(float(x), 6) for x in neutral],
             "bad": max(bad, tiny), "good": max(good, tiny), "good_high": good_high,
-            "floor": None if good_high or key in ("hpi", "unemp") else 0.0}
+            "floor": None if good_high or key in ("hpi", "unemp", "pl_m") else 0.0}
 
 
 def payload(geo: dict, scen: dict, cmp: dict, quarters: list[str], capital, baseline: dict, height: int = 720,
@@ -200,4 +214,17 @@ def payload(geo: dict, scen: dict, cmp: dict, quarters: list[str], capital, base
         "totals": {k: {"label": l, "fmt": f, "tip": t} for k, (l, f, t) in TOTALS.items()},
         "factors": {k: {"label": l, "fmt": f, "tip": t} for k, (l, f, t) in FACTORS.items()},
         "buffer": capital.buffer_floor_ratio, "minimum": capital.minimum_ratio, "height": height,
+    }
+
+
+def sheet_payload(map_data: dict, height: int = 720) -> dict:
+    """The Sheet tab's data: the map's payload without the boundaries (names only), so the
+    cells use exactly the map's numbers and colour scales."""
+    areas = sorted(({"code": s["code"], "name": s["name"], "sa4": s["sa4"]} for s in map_data["geo"]["sa"]),
+                   key=lambda a: a["name"])
+    return {
+        "areas": areas, "scen": map_data["scen"], "cmp": map_data["cmp"], "quarters": map_data["quarters"],
+        "metrics": map_data["metrics"], "height": height,
+        "sheet_tip": "Every SA2 by quarter, coloured as on the map. Click a quarter to sort by it, "
+                     "click SA2 to sort by name. Pale names: under 30 loans.",
     }

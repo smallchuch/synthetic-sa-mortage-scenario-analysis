@@ -35,7 +35,7 @@ def run(tmp_path_factory):
     scen = cfg.presets["SEVERE"]
     res = setup.run(scen)
     paths = sc.build_paths(scen, setup.anchors)
-    return setup, res, map_view.frames(res, paths, setup, "Severe")
+    return setup, res, map_view.frames(res, paths, setup, "Severe", 0.01)
 
 
 def test_shapes_of_frames(run):
@@ -47,11 +47,24 @@ def test_shapes_of_frames(run):
         assert d["loss_rate"][0] == 0 and d["lgd"][0] is None
 
 
-def test_sa2_losses_add_up_to_the_book(run):
+def test_book_loss_matches_engine(run):
     setup, res, fr = run
-    total = sum(d["loss_m"][-1] for d in fr["sa2"].values())
-    assert total == pytest.approx(res.loan_quarter.el_net.sum() / 1e6, rel=1e-3)
-    assert fr["totals"]["loss_m"][-1] == pytest.approx(total, rel=1e-3)
+    assert fr["totals"]["loss_m"][-1] == pytest.approx(res.loan_quarter.el_net.sum() / 1e6, rel=1e-3)
+
+
+def test_sa2_profit_adds_up_to_the_book(run):
+    """Per-area profit / loss uses the engine's own income rule, so the areas add up to the book's
+    profit after losses (the engine's capital path at 1% a year)."""
+    setup, res, fr = run
+    from dataclasses import replace
+    from stress_engine import expected_loss as el
+    cap = el.capital_path(res.loan_quarter, replace(setup.capital_settings, pre_provision_profit_rate_pa=0.01),
+                          setup.starting_rwa)
+    book = (cap.profit.sum() - cap.el.sum()) / 1e6
+    total = sum(d["pl_m"][-1] for d in fr["sa2"].values())
+    assert total == pytest.approx(book, rel=1e-3, abs=1e-3)
+    assert fr["totals"]["pl_m"][-1] == pytest.approx(book, rel=1e-3, abs=1e-3)
+    assert all(d["pl_m"][0] == 0 for d in fr["sa2"].values())
 
 
 def test_totals_match_engine_summary(run):
@@ -64,7 +77,7 @@ def test_totals_match_engine_summary(run):
 def test_cumulative_metrics_never_fall(run):
     _, _, fr = run
     for d in fr["sa2"].values():
-        for m in ("loss_rate", "loss_m", "default_rate", "ead_m"):
+        for m in ("loss_rate", "default_rate", "ead_m"):
             assert all(b >= a - 1e-9 for a, b in zip(d[m], d[m][1:]))
 
 
@@ -79,7 +92,10 @@ def test_colours_diverge_around_baseline(run):
     assert sc_hpi["good_high"] and sc_hpi["neutral"][-1] == 0.0 and sc_hpi["floor"] is None
     assert sc_hpi["bad"] > 0          # falling prices are on the red side
     kinds = {k: r for k, (_, _, _, r) in map_view.METRICS.items()}
-    assert kinds["hpi"] == "high_good" and all(r == "high_bad" for k, r in kinds.items() if k != "hpi")
+    assert kinds["hpi"] == "high_good" and kinds["pl_m"] == "high_good"
+    assert all(r == "high_bad" for k, r in kinds.items() if k not in ("hpi", "pl_m"))
+    sc_pl = map_view._scale("pl_m", True, fr, fr)          # profit / loss: white = break-even
+    assert all(x == 0.0 for x in sc_pl["neutral"]) and sc_pl["floor"] is None
 
 
 def test_profit_total_is_margin_minus_loss(run):

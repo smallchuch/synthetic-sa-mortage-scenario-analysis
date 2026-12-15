@@ -26,7 +26,8 @@
   .reset:hover { color:var(--ink); }
   .panel.edited .reset { opacity:1; pointer-events:auto; }
   svg { display:block; width:100%; overflow:visible; }
-  .edit svg { cursor:ns-resize; touch-action:none; }
+  .edit svg { touch-action:none; }
+  .edit svg.near { cursor:grab; }
   .edit svg.grab { cursor:grabbing; }
   .ax { font:11px "DM Sans",sans-serif; fill:var(--mut); }
   .lab { font:600 11.5px "DM Sans",sans-serif; }
@@ -34,8 +35,8 @@
   .panel.pending .mine, .panel.pending .mlab, .panel.pending .v { opacity:.3; }
   .ref { fill:none; stroke-width:1.4; }
   .band { fill:#ebe5f2; opacity:.55; }
-  .grip { fill:#fff; stroke:var(--acc); stroke-width:1.6; opacity:0; transition:opacity .2s; }
-  .edit:hover .grip { opacity:1; }
+  .knot { fill:#fff; stroke:var(--acc); stroke-width:2; }
+  .knot.hot { fill:var(--acc); stroke:#fff; stroke-width:2; }
   .hair { stroke:#cfc9bf; stroke-width:1; }
   .dot { fill:var(--acc); stroke:#fff; stroke-width:2; }
   #tip { position:fixed; z-index:9; pointer-events:none; background:var(--ink); color:#fff; border-radius:9px; padding:9px 12px;
@@ -54,11 +55,14 @@
 <div id="tip"></div>
 <script>
 // Scenario curves: a Streamlit component that stays mounted across reruns.
-// Top row: cash rate, house prices and unemployment over the horizon. Grab a curve
-// anywhere and pull: the nearby quarters bend with it (hold Shift to move one quarter).
-// On release the new path goes back to Python, the engine reruns, and the outcome
-// row below blends to the new losses. Best, Baseline and Worst stay as reference lines.
-const BLEND = 600, SIGMA = 1.8;
+// Top row: cash rate, house prices and unemployment over the horizon. Each curve has one
+// handle per year. A handle moves up/down (the value) and left/right (when
+// it happens), but never past its neighbours in time, so the curve cannot fold back on
+// itself. The curve runs smoothly through the handles (monotone cubic: no overshoot) and is
+// sampled at every quarter for the engine. On release the new path goes back to Python, the
+// engine reruns, and the outcome row below blends to the new losses. Best, Baseline and Worst
+// stay as reference lines.
+const BLEND = 600, HIT = 18;
 const REF = { best: ['Best', '#5d8a74'], base: ['Baseline', '#a39d93'], worst: ['Worst', '#b8432f'] };
 const SVGNS = 'http://www.w3.org/2000/svg';
 const send = (type, data = {}) => window.parent.postMessage(Object.assign({ isStreamlitMessage: true, type }, data), '*');
@@ -120,7 +124,7 @@ function build() {
       if (kind === 'edit') {
         reset = document.createElement('button'); reset.className = 'reset'; reset.textContent = 'Reset';
         hoverHelp(reset, 'Put this curve back to the preset.');
-        reset.onclick = () => { const s = P[p.key]; s.from = s.shown.mine.slice(); s.to.mine = s.preset.slice(); s.t0 = performance.now(); commit(); loop(); };
+        reset.onclick = () => { const s = P[p.key]; s.from = Object.assign({}, s.shown); s.to.mine = s.preset.slice(); setPreset(s, s.preset); s.domFrom = s.dom; s.domTo = domain(s); s.t0 = performance.now(); commit(); loop(); };
         head.appendChild(reset);
       }
       const svg = el('svg'); div.append(head, svg); g.appendChild(div);
@@ -128,9 +132,9 @@ function build() {
       for (const r of ['best', 'base', 'worst', 'mine']) { st.to[r] = p[r].slice(); st.shown[r] = p[r].slice(); }
       st.preset = (p.preset || p.mine).slice();
       st.dom = st.domTo = domain(st);
-      if (kind === 'edit') attachDrag(st);
-      svg.addEventListener('mousemove', e => { const q = qAt(st, e); if (q !== hoverQ) { hoverQ = q; } tipFor = st; tipRows(); draw(); });
-      svg.addEventListener('mouseleave', () => { if (!dragging) { hoverQ = null; tipFor = null; hideTip(); draw(); } });
+      if (kind === 'edit') { setPreset(st, p.mine); attachDrag(st); }
+      svg.addEventListener('mousemove', e => { if (dragging) return; const q = qAt(st, e); if (q !== hoverQ) { hoverQ = q; } tipFor = st; tipRows(); draw(); });
+      svg.addEventListener('mouseleave', () => { if (!dragging) { hoverQ = null; tipFor = null; st.near = null; hideTip(); draw(); } });
     }
   }
   new ResizeObserver(() => { draw(); height(); }).observe(document.body);
@@ -173,6 +177,42 @@ function smooth(xs, ys) {
   }
   return s;
 }
+// monotone cubic (Fritsch-Carlson) through points xs/ys, evaluated at x; flat outside the points
+function mono(xs, ys) {
+  const n = xs.length, d = [], m = new Array(n).fill(0);
+  for (let i = 0; i < n - 1; i++) d.push((ys[i + 1] - ys[i]) / (xs[i + 1] - xs[i]));
+  if (n > 1) { m[0] = d[0]; m[n - 1] = d[n - 2]; }
+  for (let i = 1; i < n - 1; i++) m[i] = d[i - 1] * d[i] <= 0 ? 0 : 2 * d[i - 1] * d[i] / (d[i - 1] + d[i]);
+  // ends: no overshoot either
+  if (n > 2) { if (m[0] * d[0] <= 0) m[0] = 0; if (m[n - 1] * d[n - 2] <= 0) m[n - 1] = 0; }
+  return x => {
+    if (x <= xs[0]) return ys[0]; if (x >= xs[n - 1]) return ys[n - 1];
+    let i = 0; while (x > xs[i + 1]) i++;
+    const h = xs[i + 1] - xs[i], t = (x - xs[i]) / h, t2 = t * t, t3 = t2 * t;
+    return (2 * t3 - 3 * t2 + 1) * ys[i] + (t3 - 2 * t2 + t) * h * m[i] + (-2 * t3 + 3 * t2) * ys[i + 1] + (t3 - t2) * h * m[i + 1];
+  };
+}
+// the curve through today's value and the handles
+const curveOf = (v0, knots) => mono([0].concat(knots.map(k => k.q)), [v0].concat(knots.map(k => k.v)));
+const sample = (v0, knots, step) => { const f = curveOf(v0, knots); return Array.from({ length: N + 1 }, (_, i) => i === 0 ? v0 : Math.round(f(i) / step) * step); };
+// Handles for a preset: one per year. Within each year the handle sits on the quarter that makes
+// the smooth curve match the preset path best (least squares over every quarter; 4^5 = 1,024
+// combinations), so a peak in, say, 2028Q3 keeps its handle on the peak.
+function fitKnots(arr) {
+  const v0 = arr[0], ys = arr.map(v => v === null ? v0 : v), years = Math.max(1, Math.floor(N / 4));
+  const best = { err: Infinity, pick: null }, qs = [];
+  (function rec(y) {
+    if (y === years) {
+      const f = mono([0].concat(qs), [v0].concat(qs.map(q => ys[q])));
+      let e = 0; for (let i = 1; i <= N && e < best.err; i++) e += (f(i) - ys[i]) ** 2;
+      if (e < best.err - 1e-12) { best.err = e; best.pick = qs.slice(); }
+      return;
+    }
+    const last = y === years - 1;
+    for (let q = 4 * y + 1; q <= (last ? N : 4 * y + 4); q++) { qs.push(q); rec(y + 1); qs.pop(); }
+  })(0);
+  return best.pick.map(q => ({ q, v: ys[q] }));
+}
 const pathOf = (g, arr) => { const xs = [], ys = []; arr.forEach((v, i) => { if (v !== null) { xs.push(g.X(i)); ys.push(g.Y(v)); } }); return smooth(xs, ys); };
 
 // ---------- drawing ----------
@@ -206,7 +246,11 @@ function drawPanel(st) {
   }
   for (const r of ['best', 'worst', 'base'])
     el('path', { class: 'ref', d: pathOf(g, s[r]), stroke: REF[r][1], 'stroke-dasharray': r === 'base' ? '5 4' : null, opacity: r === 'base' ? 1 : .75 }, body);
-  el('path', { class: 'mine', d: pathOf(g, s.mine) }, body);
+  if (st.kind === 'edit' && !st.exact) {   // reshaped: draw the smooth curve itself, finely
+    const f = curveOf(s.mine[0], st.knots), xs = [], ys = [];
+    for (let x = 0; x <= N + 1e-9; x += 0.25) { xs.push(g.X(x)); ys.push(g.Y(f(x))); }
+    el('path', { class: 'mine', d: 'M' + xs.map((x, i) => x.toFixed(1) + ',' + ys[i].toFixed(1)).join('L') }, body);
+  } else el('path', { class: 'mine', d: pathOf(g, s.mine) }, body);
   // end labels, nudged apart
   const labs = ['best', 'base', 'worst', 'mine'].map(r => ({ r, y: g.Y(s[r][N]), c: r === 'mine' ? '#7a5c9e' : REF[r][1], t: r === 'mine' ? D.labels.mine : REF[r][0] }))
     .filter(l => Number.isFinite(l.y) && !(l.r !== 'mine' && same(s[l.r], s.mine))).sort((a, b) => a.y - b.y);
@@ -215,10 +259,13 @@ function drawPanel(st) {
   if (over > 0) labs.forEach(l => l.y -= over);
   for (let i = labs.length - 2; i >= 0; i--) if (labs[i + 1].y - labs[i].y < 12) labs[i].y = labs[i + 1].y - 12;
   for (const l of labs) el('text', { x: M.l + g.iw + 7, y: l.y + 4, class: 'lab' + (l.r === 'mine' ? ' mlab' : ''), fill: l.c, style: l.r === 'mine' ? 'transition:opacity .35s' : '' }, svg).textContent = l.t;
-  if (st.kind === 'edit') for (let i = 1; i <= N; i++) el('circle', { class: 'grip', cx: g.X(i), cy: g.Y(s.mine[i]), r: i % 4 === 0 ? 3.2 : 2.2 }, body);
+  if (st.kind === 'edit') st.knots.forEach((k, i) => {
+    const hot = (dragging && dragging.st === st && dragging.i === i) || (!dragging && st.near === i);
+    el('circle', { class: 'knot' + (hot ? ' hot' : ''), cx: g.X(k.q), cy: g.Y(st.exact ? s.mine[k.q] : k.v), r: hot ? 6.5 : 5 }, svg);
+  });
   // hover crosshair, shared by every panel
   const q = hoverQ;
-  if (q !== null) {
+  if (q !== null && !(st.kind === 'edit' && (st.near !== null || (dragging && dragging.st === st)))) {
     el('line', { class: 'hair', x1: g.X(q), x2: g.X(q), y1: M.t, y2: g.h - M.b }, svg);
     if (s.mine[q] !== null) el('circle', { class: 'dot', cx: g.X(q), cy: g.Y(s.mine[q]), r: 4.2 }, svg);
   }
@@ -230,41 +277,66 @@ function tipRows() {
   const st = tipFor, p = st.p, q = hoverQ, s = st.shown;
   const row = (r, cls) => `<tr class="${cls || ''}"><td><i style="border-color:${r === 'mine' ? '#d9c8ef' : REF[r][1]}"></i>${r === 'mine' ? D.labels.mine : REF[r][0]}</td><td>${fmt(p.fmt, s[r][q])}</td></tr>`;
   showTip(`<b>${p.label}</b> <span class="sub">${D.quarters[q]}</span><table>${row('mine', 'cur')}${row('best')}${row('base')}${row('worst')}</table>`
-    + (st.kind === 'edit' && q > 0 && !dragging ? `<div class="sub" style="margin-top:5px">Drag to reshape · Shift for one quarter</div>` : ''));
+    + (st.kind === 'edit' && !dragging ? `<div class="sub" style="margin-top:5px">Drag a handle up, down, left or right</div>` : ''));
 }
 function qAt(st, e) {
   const g = geom(st), r = st.svg.getBoundingClientRect();
   return Math.max(0, Math.min(N, Math.round((e.clientX - r.left - M.l) / g.iw * N)));
 }
 
-// ---------- drag (the brush) ----------
+// ---------- drag (one handle per year) ----------
 let dragging = null;
+function nearKnot(st, e) {
+  const g = geom(st), r = st.svg.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+  let best = null, bd = HIT;
+  st.knots.forEach((k, i) => { const d = Math.hypot(g.X(k.q) - x, g.Y(st.exact ? st.shown.mine[k.q] : k.v) - y); if (d < bd) { bd = d; best = i; } });
+  return best;
+}
+let pending = null;   // one redraw per animation frame while dragging
 function attachDrag(st) {
+  st.near = null;
   st.svg.addEventListener('pointerdown', e => {
-    const q = Math.max(1, qAt(st, e)), g = geom(st), r = st.svg.getBoundingClientRect();
-    dragging = { st, q, orig: st.shown.mine.slice(), v0: g.V(e.clientY - r.top), one: e.shiftKey };
-    st.to.mine = st.shown.mine; st.t0 = -1e9;
-    st.svg.setPointerCapture(e.pointerId); st.svg.classList.add('grab'); e.preventDefault();
+    const i = nearKnot(st, e); if (i === null) return;
+    if (st.exact) { st.knots.forEach(k => k.v = st.shown.mine[k.q]); st.exact = false; }
+    const g = geom(st), r = st.svg.getBoundingClientRect(), k = st.knots[i];
+    dragging = { st, i, dx: g.X(k.q) - (e.clientX - r.left), dy: g.Y(k.v) - (e.clientY - r.top) };
+    st.t0 = -1e9; st.svg.setPointerCapture(e.pointerId); st.svg.classList.add('grab'); e.preventDefault(); move(e);
   });
-  st.svg.addEventListener('pointermove', e => {
-    if (!dragging || dragging.st !== st) return;
-    const g = geom(st), r = st.svg.getBoundingClientRect(), dv = g.V(e.clientY - r.top) - dragging.v0, p = st.p;
-    const m = dragging.orig.map((v, i) => {
-      if (i === 0) return v;
-      const w = dragging.one ? (i === dragging.q ? 1 : 0) : Math.exp(-((i - dragging.q) ** 2) / (2 * SIGMA * SIGMA));
-      return Math.min(p.max, Math.max(p.min, v + dv * w));
+  const move = e => {
+    if (!dragging || dragging.st !== st) {
+      const n = nearKnot(st, e); if (n !== st.near) { st.near = n; st.svg.classList.toggle('near', n !== null); drawPanel(st); }
+      return;
+    }
+    const g = geom(st), r = st.svg.getBoundingClientRect(), p = st.p, ks = st.knots, i = dragging.i;
+    const lo = i === 0 ? 1 : ks[i - 1].q + 1, hi = i === ks.length - 1 ? N : ks[i + 1].q - 1;   // stay between neighbours
+    const q = (e.clientX - r.left + dragging.dx - M.l) / g.iw * N;
+    ks[i].q = Math.min(hi, Math.max(lo, q));
+    ks[i].v = Math.min(p.max, Math.max(p.min, g.V(e.clientY - r.top + dragging.dy)));
+    hoverQ = Math.round(ks[i].q); tipFor = st;
+    if (!pending) pending = requestAnimationFrame(() => {
+      pending = null; if (!dragging) return;
+      const s2 = dragging.st; s2.shown.mine = s2.to.mine = sample(s2.shown.mine[0], s2.knots, 1e-9); drawPanel(s2); knotTip(s2, dragging.i);
     });
-    st.shown.mine = m; st.to.mine = m; hoverQ = dragging.q; tipFor = st; tipRows(); drawPanel(st);
-  });
-  const end = e => {
+  };
+  st.svg.addEventListener('pointermove', move);
+  const end = () => {
     if (!dragging || dragging.st !== st) return;
+    const k = st.knots[dragging.i];
     dragging = null; st.svg.classList.remove('grab');
-    const p = st.p; st.shown.mine = st.shown.mine.map((v, i) => i === 0 ? v : Math.round(v / p.step) * p.step);
-    st.to.mine = st.shown.mine.slice();
-    st.domFrom = st.dom; st.domTo = domain(st); st.t0 = performance.now(); st.from = Object.assign({}, st.shown);
+    k.q = Math.round(k.q); k.v = Math.round(k.v / st.p.step) * st.p.step;   // settle on a quarter and a clean value
+    st.from = Object.assign({}, st.shown);
+    st.to.mine = sample(st.shown.mine[0], st.knots, st.p.step); st.shown.mine = st.to.mine.slice();
+    st.domFrom = st.dom; st.domTo = domain(st); st.t0 = performance.now();
     commit(); loop();
   };
   st.svg.addEventListener('pointerup', end); st.svg.addEventListener('pointercancel', end);
+}
+function knotTip(st, i) {
+  const k = st.knots[i], q = Math.round(k.q);
+  showTip(`<b>${st.p.label}</b> <span class="sub">${D.quarters[q]}</span><div style="margin-top:3px;font-weight:700;color:#d9c8ef">${fmt(st.p.fmt, k.v)}</div>`);
+}
+function setPreset(st, arr) {   // handles for a preset curve; the exact preset shows until a handle moves
+  st.knots = fitKnots(arr); st.exact = true;
 }
 function edited(st) { return st.to.mine.some((v, i) => Math.abs(v - st.preset[i]) > st.p.step / 2); }
 function commit() {
@@ -282,7 +354,7 @@ function frame(now) {
   raf = null; let more = false;
   for (const k in P) {
     const st = P[k], k_ = (now - st.t0) / BLEND;
-    if (k_ < 1 && !(dragging && dragging.st === st)) {
+    if (st.t0 > 0 && k_ < 1 && !(dragging && dragging.st === st)) {
       const e = ease(Math.max(0, k_));
       for (const r of ['best', 'base', 'worst', 'mine']) st.shown[r] = lerpArr(st.from[r], st.to[r], e);
       if (st.domFrom) st.dom = [st.domFrom[0] + (st.domTo[0] - st.domFrom[0]) * e, st.domFrom[1] + (st.domTo[1] - st.domFrom[1]) * e];
@@ -313,7 +385,7 @@ function onData(nd) {
       if (nd.applied >= sent || newToken) st.div.classList.remove('pending');
     } else {
       st.preset = p.preset.slice();
-      if (newToken) st.to.mine = p.mine.slice();   // a preset was picked: adopt its curve
+      if (newToken) { st.to.mine = p.mine.slice(); setPreset(st, p.mine); }   // a preset was picked: adopt its curve
       if (dragging && dragging.st === st) continue;
       st.div.classList.toggle('edited', edited(st));
     }
