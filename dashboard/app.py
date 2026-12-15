@@ -4,16 +4,19 @@ Three tabs:
 
 * Map: the SA2 map. Press play and watch losses, defaults, LGD, EAD or LVR
   spread across South Australia quarter by quarter.
-* Over time: the scenario set-up. A preset draws the cash rate, house price and
-  unemployment curves; drag any curve to reshape it. Best, Baseline and Worst
-  stay on every chart as reference lines, and the outcome row (loss, capital,
-  defaults) reruns when a curve is let go.
+* Controls: the scenario set-up. Pick one of four scenarios (Best, Baseline,
+  Rate shock, Worst); it draws the cash rate, house price and unemployment
+  curves, and any curve can be dragged to reshape it. Best, Baseline and Worst
+  stay on every chart as reference lines, and the outcome row (profit, loss,
+  capital, defaults) reruns when a curve is let go.
 * Breaking point: a reverse stress test. How much worse than the scenario on
   screen before the bank's capital falls through its buffer and minimum?
 
 The dashboard runs a 5-year horizon (20 quarters) through the engine's own
 `horizon_quarters` setting; the engine, presets and Stage 1-4 scripts keep
-their 3-year default.
+their 3-year default. Likewise the dashboard assumes the book earns 1.0% a
+year before credit losses (DASH_PROFIT; Chuch's choice, 2026-12-15), so profit
+after losses can be shown, while the engine's own default stays 0.
 
 Run from the repository root, after building output/sa_mortgages.sqlite:
 
@@ -51,8 +54,8 @@ from stress_engine import scenarios as sc  # noqa: E402
 
 DB = os.environ.get("SA_MORTGAGE_DB", os.path.join(ROOT, "output", "sa_mortgages.sqlite"))
 HORIZON = 20  # quarters shown on the dashboard (5 years). The engine default stays 12.
-SHORT = {"BEST": "Best", "BASE": "Baseline", "RATE_100": "Rates +1%", "RATE_200": "Rates +2%",
-         "HPI_15": "Prices −15%", "HPI_30": "Prices −30%", "UNEMP_8": "Unemployment 8%", "SEVERE": "Worst"}
+DASH_PROFIT = 0.01  # profit before credit losses, a year, on performing lending. Engine default stays 0.
+SHORT = {"BEST": "Best", "BASE": "Baseline", "SHOCK": "Rate shock", "SEVERE": "Worst"}
 BEST, CURVES = cv.BEST, cv.CURVES
 REFS = {"best": "BEST", "base": "BASE", "worst": "SEVERE"}
 # Both components are plain HTML + JS (no build step). They stay mounted across reruns,
@@ -127,10 +130,13 @@ if not os.path.exists(DB):
     st.error(f"No database at {DB}. Build it first (README, Quick start, steps 1-2).")
     st.stop()
 setup, cfg = get_setup(DB)
-PRESETS = {"BEST": BEST, **cfg.presets}
-order = ["BEST", "BASE", "RATE_100", "RATE_200", "HPI_15", "HPI_30", "UNEMP_8", "SEVERE"]
-presets = [p for p in order if p in PRESETS] + [p for p in PRESETS if p not in order]
-s0 = setup.capital_settings
+# Four scenarios: the two tails, the central case, and one special case (curves.SHOCK).
+# The engine's other presets (rates +1%, prices -15%, ...) stay in the engine for Stages 1-4.
+PRESETS = {"BEST": BEST, "BASE": cfg.presets["BASE"], "SHOCK": cv.SHOCK, "SEVERE": cfg.presets["SEVERE"]}
+presets = list(PRESETS)
+# Dashboard capital view: 1% profit a year, and capital above the starting ratio paid out as dividends
+# (otherwise retained profit lifts the ratio for ever). Engine defaults: 0 and off.
+s0 = replace(setup.capital_settings, pre_provision_profit_rate_pa=DASH_PROFIT, pay_out_above_start=True)
 
 
 def display_path(scenario: sc.Scenario) -> dict[str, list[float]]:
@@ -176,13 +182,19 @@ def current_scenario() -> sc.Scenario:
 # ----------------------------------------------------------------------------
 # Header and controls (shared by every tab)
 # ----------------------------------------------------------------------------
-st.markdown('<p class="eyebrow">SA mortgage book · stress test · 5 years</p>', unsafe_allow_html=True)
-c_scen, c_vs, c_cmp, c_adj = st.columns([7.2, 0.5, 1.6, 1.1], vertical_alignment="center")
-c_scen.segmented_control("Scenario", presets, key="preset", on_change=on_preset, format_func=SHORT.get,
-                         label_visibility="collapsed")
+if st.session_state.preset not in PRESETS:  # a scenario from an older version of the dashboard
+    st.session_state.preset = st.session_state.last_preset = "SEVERE"
+c_eb, c_vs, c_cmp, c_adj = st.columns([7.2, 0.5, 1.6, 1.1], vertical_alignment="center")
+c_eb.markdown('<p class="eyebrow">SA mortgage book · stress test · 5 years</p>', unsafe_allow_html=True)
 c_vs.markdown('<div class="vs-label">vs</div>', unsafe_allow_html=True)
 compare = c_cmp.selectbox("Compare with", presets, index=presets.index("BASE"), format_func=SHORT.get,
                           label_visibility="collapsed", help="The map's side-by-side view compares against this.")
+tab_map, tab_time, tab_break = st.tabs(["Map", "Controls", "Breaking point"])
+with tab_time:  # the scenario picker lives on the Controls tab, above the curves it draws
+    st.segmented_control("Scenario", presets, key="preset", on_change=on_preset, format_func=SHORT.get,
+                         label_visibility="collapsed",
+                         help="Best and Worst are the two tails, Baseline the central case. Rate shock: "
+                              + cv.SHOCK.description)
 scen = current_scenario()
 custom_capital = (abs(st.session_state.cet1 - s0.starting_cet1_ratio * 100) > 1e-9 or abs(st.session_state.pit - s0.pit_weight) > 1e-9
                   or abs(st.session_state.ppp - s0.pre_provision_profit_rate_pa * 100) > 1e-9)
@@ -193,11 +205,13 @@ with c_adj.popover("Capital ●" if custom_capital else "Capital", width="stretc
     st.slider("Risk weights follow the scenario", 0.0, 1.0, step=0.05, key="pit",
               help="0 = risk weights stay at today's level; 1 = they rise fully with stressed PDs (pit_weight).")
     st.slider("Profit before losses (% a year)", 0.0, 2.0, step=0.1, key="ppp",
-              help="Earnings that rebuild capital each quarter, as a % of lending a year.")
+              help="The book's margin after funding and running costs, before credit losses, as a % of performing "
+                   "lending a year. Real mortgage books earn roughly 0.8-1.2%. It adds to profit and rebuilds capital "
+                   "every quarter; 0 shows the credit loss alone.")
     st.button("Reset", on_click=reset_capital, width="stretch")
 
 cap = {"starting_cet1_ratio": st.session_state.cet1 / 100, "pit_weight": st.session_state.pit,
-       "pre_provision_profit_rate_pa": st.session_state.ppp / 100}
+       "pre_provision_profit_rate_pa": st.session_state.ppp / 100, "pay_out_above_start": True}
 cap_json = json.dumps(cap, sort_keys=True)
 
 
@@ -214,27 +228,32 @@ cmp_label = SHORT[compare]
 for w in sc.check(paths):
     st.toast(w)
 
-tab_map, tab_time, tab_break = st.tabs(["Map", "Over time", "Breaking point"])
-
 # ----------------------------------------------------------------------------
 # 1. Map (the main view)
 # ----------------------------------------------------------------------------
 quarters = ["Today"] + list(paths.sort_values("quarter").period)
 with tab_map:
     stress_map(data=map_view.payload(get_shapes(DB), get_frames(DB, scen_json, cap_json, scen_label),
-                                     get_frames(DB, cmp_json, cap_json, cmp_label), quarters, s, height=720,
-                                     reference=get_frames(DB, sj(PRESETS["SEVERE"]), cap_json, "Worst")),
+                                     get_frames(DB, cmp_json, cap_json, cmp_label), quarters, s,
+                                     baseline=get_frames(DB, sj(PRESETS["BASE"]), cap_json, "Baseline"),
+                                     references=(get_frames(DB, sj(PRESETS["SEVERE"]), cap_json, "Worst"),
+                                                 get_frames(DB, sj(PRESETS["BEST"]), cap_json, "Best")),
+                                     height=720),
                key="stress_map", default=None)
 
 
 # ----------------------------------------------------------------------------
-# 2. Over time: drag the scenario, watch the outcome
+# 2. Controls: pick a scenario, drag its curves, watch the outcome
 # ----------------------------------------------------------------------------
 def outcomes(r) -> dict[str, list]:
-    """Quarter 0 (today) .. HORIZON of the three outcome lines."""
+    """Quarter 0 (today) .. HORIZON of the four outcome lines."""
     q = r.by_quarter.sort_values("quarter")
+    c = r.capital.sort_values("quarter")
     n = len(setup.pd_today_q)
-    return {"loss": [0.0] + [round(float(x), 6) for x in q.cum_loss_rate_net],
+    # profit after losses in each quarter, at an annual rate, as a share of today's lending
+    profit = (c.profit - c.el).to_numpy()[1:] * 4 / r.starting_balance
+    return {"profit": [None] + [round(float(x), 6) for x in profit],
+            "loss": [0.0] + [round(float(x), 6) for x in q.cum_loss_rate_net],
             "cet1": [round(float(x), 6) for x in r.capital.sort_values("quarter").cet1_ratio],
             "defaults": [None] + [round(float(x) / n, 6) for x in q.expected_defaults]}
 
@@ -250,10 +269,15 @@ with tab_time:
                "step": c[6], "preset": preset_curves[v], "mine": mine_curves[v],
                **{k: ref_curves[k][v] for k in REFS}} for v, c in CURVES.items()]
     out_meta = [
+        ("profit", "Profit after losses", "pct2", "What the book earns in each quarter, at a yearly rate, as a share "
+         "of today's lending: the margin before losses (Capital settings, 1% a year by default) minus that quarter's "
+         "credit losses. A loan book makes money in normal times; only a deep stress pushes it below zero.",
+         [{"v": 0.0, "label": "Break-even", "color": "#8a8a8a"}], False),
         ("loss", "Loss so far", "pct2", "Running total of money lost, after mortgage insurance and the sale of the "
          "home, as a share of today's lending.", [], True),
         ("cet1", "Capital ratio", "pct1", "CET1: the bank's own capital over its risk-weighted lending. Below the "
-         "buffer line dividends and bonuses stop; below the minimum the regulator steps in.",
+         "buffer line dividends and bonuses stop; below the minimum the regulator steps in. Profit that would lift "
+         "the ratio above where it started is paid out as dividends, so profit only rebuilds capital after losses.",
          [{"v": s.buffer_floor_ratio, "label": "Buffer", "color": "#b67e00"},
           {"v": s.minimum_ratio, "label": "Minimum", "color": "#b8432f"}], False),
         ("defaults", "Defaults each quarter", "pct2", "Share of all loans expected to fall 90+ days behind in the "
@@ -266,7 +290,7 @@ with tab_time:
         "ticks": ["Today"] + [quarters[q][:4] for q in range(1, HORIZON + 1)], "panels": panels,
         "labels": {
             "scenario": "Scenario", "outcome": "Outcome", "mine": "Yours",
-            "scenario_tip": "Pick a preset above, then drag any curve to reshape it. Nearby quarters bend with it; "
+            "scenario_tip": "Pick a scenario above, then drag any curve to reshape it. Nearby quarters bend with it; "
                             "hold Shift to move one quarter. Let go and the engine reruns.",
             "outcome_tip": "The loan book's response to the scenario, rerun every time a curve is let go.",
             "best_tip": BEST.description, "base_tip": PRESETS["BASE"].description,
@@ -278,7 +302,7 @@ with tab_time:
 # 3. Breaking point: a reverse stress test on the scenario on screen
 # ----------------------------------------------------------------------------
 with tab_break:
-    target = scen if scen.scenario_id != "BASE" else PRESETS["SEVERE"]
+    target = scen if scen.scenario_id not in ("BASE", "BEST") else PRESETS["SEVERE"]  # scaling towards Best never breaks
     tlabel = SHORT.get(target.scenario_id, target.name)
     run_key = f"brk:{sj(target)}:{cap_json}"
     c = st.columns([5, 1.2], vertical_alignment="center")

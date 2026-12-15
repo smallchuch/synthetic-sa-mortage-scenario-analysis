@@ -1,4 +1,4 @@
-"""Tests for dashboard/curves.py: what the Over time tab's draggable curves send to the engine.
+"""Tests for dashboard/curves.py: what the Controls tab's draggable curves send to the engine.
 
 A curve dragged on screen must be exactly the path the engine runs, in the engine's units,
 and an untouched preset must stay the preset (so its cached results are reused).
@@ -67,3 +67,14 @@ def test_best_case_is_milder_than_baseline(cfg):
     assert (best.sa_hpi_change_from_now >= base.sa_hpi_change_from_now - 1e-9).all()
     assert (best.cash_rate <= base.cash_rate + 1e-9).all()
     assert sc.check(best) == []
+
+
+def test_rate_shock_holds_rates_up_without_rescue_cuts(cfg):
+    c, a = cfg
+    d = cv.display_path(cv.SHOCK, a)
+    cash = d["cash_rate"]
+    assert cash[3] == pytest.approx(a.start["cash_rate"] + 2.5)
+    assert min(cash[3:13]) == pytest.approx(a.start["cash_rate"] + 2.5)   # held two years
+    assert min(cash[1:]) > a.start["cash_rate"]                           # never cut below today
+    assert max(d["sa_unemployment_rate"]) < max(cv.display_path(c.presets["SEVERE"], a)["sa_unemployment_rate"])
+    assert not sc.check(sc.build_paths(cv.SHOCK, a))

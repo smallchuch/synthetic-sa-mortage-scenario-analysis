@@ -1,4 +1,4 @@
-"""Scenario curves for the dashboard's Over time tab: between the engine's paths and the screen.
+"""Scenario curves for the dashboard's Controls tab: between the engine's paths and the screen.
 
 The curve editor (curve_editor/index.html) shows each macro variable as one value per
 quarter, in screen units (cash rate in %, house prices in % change, unemployment in %).
@@ -24,7 +24,11 @@ CURVES = {
                              "lvl1", 1.0, 2.5, 14.0, 0.1),
 }
 
-# The upside story. Kept in the dashboard so the engine's preset file and Stage 1-4 outputs are untouched.
+# The dashboard's four scenarios: Best and Worst (the tails), Baseline (the central case) and one
+# special case with its own starting story. Best and the rate shock live here, not in the engine's
+# preset file, so Stage 1-4 outputs are untouched.
+
+# The upside story.
 BEST = sc.scenario_from_dict({
     "scenario_id": "BEST", "name": "Best case",
     "description": "Inflation settles: the RBA cuts 100bp over 2027, prices recover 8% over five years, "
@@ -33,6 +37,22 @@ BEST = sc.scenario_from_dict({
               "sa_hpi_change_from_now": {"peak": 0.08, "quarters_to_peak": 20, "recovery_per_quarter": 0.0},
               "sa_unemployment_rate": {"peak": 4.3, "quarters_to_peak": 6, "recovery_per_quarter": 0.0},
               "cpi_inflation": {"peak": 2.5, "quarters_to_peak": 8, "recovery_per_quarter": 0.0}}})
+
+
+# The special case: inflation comes back while rates are already high. The cash rate starts at 4.85%
+# after five hikes in 2026 and CPI at 4.9%, so this shock lands on borrowers whose repayments have
+# already risen. Unlike Worst, the RBA does not ride to the rescue with cuts: rates go up 2.5 points
+# in three quarters and stay there for two years. Shaped on Australia's 1989-90 squeeze (mortgage
+# rates near 17%) and the 2022-23 cycle (4.25 points in 13 months). It isolates repayment stress:
+# jobs hold up far better than in Worst, so any loss comes from serviceability and prices.
+SHOCK = sc.scenario_from_dict({
+    "scenario_id": "SHOCK", "name": "Rate shock",
+    "description": "Inflation comes back on top of today's high rates: the RBA adds 2.5 points within 9 months and "
+                   "holds for two years with no rescue cuts; prices slide 20%, unemployment creeps to 6.5%.",
+    "paths": {"cash_rate": {"peak": 250, "quarters_to_peak": 3, "keypoints": [[3, 250], [12, 250], [16, 150]]},
+              "sa_hpi_change_from_now": {"peak": -0.20, "quarters_to_peak": 8, "recovery_per_quarter": 0.02},
+              "sa_unemployment_rate": {"peak": 6.5, "quarters_to_peak": 10, "recovery_per_quarter": 0.05},
+              "cpi_inflation": {"peak": 7.0, "quarters_to_peak": 3, "keypoints": [[3, 7.0], [12, 3.0]]}}})
 
 
 def display_path(scenario: sc.Scenario, anchors: sc.Anchors) -> dict[str, list[float]]:

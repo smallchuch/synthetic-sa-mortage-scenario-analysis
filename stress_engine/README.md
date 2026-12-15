@@ -216,24 +216,35 @@ segment and SA4 tables, the SA2 concentration and the capital sensitivity grid, 
 
     streamlit run dashboard/app.py
 
-Scenario pills along the top pick a preset (Best, Baseline, the five single-story
-presets, Worst = SEVERE); "vs" picks the comparison for the map; **Capital** holds
-the capital settings (starting CET1, `pit_weight`, profit). Explanations sit in
-hover tooltips. The dashboard runs **5 years (20 quarters)** by building its
-`Setup` with `horizon_quarters=20`; the engine default, presets and Stages 1-4
-stay at 12 quarters. Three tabs:
+"vs" picks the comparison for the map; **Capital** holds the capital settings
+(starting CET1, `pit_weight`, profit before losses). Explanations sit in hover
+tooltips. The dashboard runs **5 years (20 quarters)** by building its `Setup`
+with `horizon_quarters=20`, and assumes the book earns **1.0% a year before
+credit losses** (`DASH_PROFIT`); the engine default (0), presets and Stages 1-4
+stay as they were. Three tabs:
 
 * **Map**: the SA2 choropleth plays quarter by quarter with the macro paths and
-  portfolio totals beside it (component: `dashboard/stress_map`).
-* **Over time**: the scenario set-up (component: `dashboard/curve_editor`). A
-  preset draws the cash rate, house price and unemployment curves; grab any curve
-  and pull to reshape it (nearby quarters bend with it, Shift moves one quarter).
-  Best, Baseline and Worst stay as reference lines with a shaded Best-to-Worst
-  band. Let go and the engine reruns; the outcome row (loss so far, CET1 against
-  the buffer and minimum, defaults per quarter) blends to the new numbers.
+  portfolio totals beside it, led by profit after losses (component:
+  `dashboard/stress_map`). Colours diverge: **white = a typical SA2 under
+  Baseline at the same quarter**, purple = better than that, red = worse, for
+  every metric (higher loss is red, higher house prices are purple). The red and
+  purple reaches are fixed over Best and Worst, so a colour means the same thing
+  whichever scenario is on screen (`map_view._scale`).
+* **Controls**: the scenario set-up (component: `dashboard/curve_editor`). Four
+  scenario pills: **Best** and **Worst** (= SEVERE) are the tails, **Baseline**
+  the central case, and **Rate shock** the special case: inflation returns on
+  top of today's already-high rates, the RBA adds 2.5 points within 9 months and
+  holds them for two years with no rescue cuts, prices slide 20%, unemployment
+  creeps to 6.5% (shaped on 1989-90 and 2022-23). It isolates repayment stress.
+  The scenario draws the cash rate, house price and unemployment curves; grab any
+  curve and pull to reshape it (nearby quarters bend with it, Shift moves one
+  quarter). Best, Baseline and Worst stay as reference lines with a shaded
+  Best-to-Worst band. Let go and the engine reruns; the outcome row (profit after
+  losses at a yearly rate with a break-even line, loss so far, CET1 against the
+  buffer and minimum, defaults per quarter) blends to the new numbers.
   `dashboard/curves.py` turns a dragged curve into `PathSpec.keypoints` at every
-  quarter, so the engine runs exactly the curve on screen. The Best case lives in
-  `curves.py`, not the preset file, so Stage 1-4 outputs are unchanged.
+  quarter, so the engine runs exactly the curve on screen. Best and Rate shock
+  live in `curves.py`, not the preset file, so Stage 1-4 outputs are unchanged.
 * **Breaking point**: a reverse stress test on the scenario on screen. Every path
   is blended from Baseline (0x) to the scenario (1x) and on to 2x
   (`scenarios.blend`), nine engine runs, and the CET1 low point is plotted

@@ -15,8 +15,9 @@
     font:500 12px "DM Sans",sans-serif; }
   .key span { display:inline-flex; align-items:center; gap:6px; cursor:help; }
   .key i { display:inline-block; width:16px; height:0; border-top:2px solid; }
-  .grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); column-gap:40px; row-gap:16px; padding:2px 2px 4px; }
-  .panel { position:relative; min-width:0; }
+  .grid { display:grid; grid-template-columns:repeat(12,minmax(0,1fr)); column-gap:40px; row-gap:16px; padding:2px 2px 4px; }
+  .panel { position:relative; min-width:0; grid-column:span 4; }
+  .panel.out { grid-column:span 3; }
   .head { display:flex; align-items:baseline; gap:10px; height:24px; }
   .t { font:600 14.5px Inter,"DM Sans",sans-serif; letter-spacing:-.01em; cursor:help; }
   .v { font:500 12.5px "JetBrains Mono",monospace; color:var(--acc); font-variant-numeric:tabular-nums; transition:opacity .3s; }
@@ -191,7 +192,8 @@ function drawPanel(st) {
     el('line', { x1: M.l, x2: M.l + g.iw, y1: g.Y(t), y2: g.Y(t), stroke: Math.abs(t) < 1e-12 && p.fmt.startsWith('chg') ? '#d6d1c8' : '#ebe8e2' }, svg);
     el('text', { x: M.l - 8, y: g.Y(t) + 3.5, 'text-anchor': 'end', class: 'ax' }, svg).textContent = tickFmt(p.fmt, t, tk.step);
   }
-  for (let q = 0; q <= N; q += 4) el('text', { x: g.X(q), y: g.h - 5, 'text-anchor': q === 0 ? 'start' : q === N ? 'end' : 'middle', class: 'ax' }, svg).textContent = D.ticks[q] || '';
+  const every = g.iw / N * 4 < 46 ? 8 : 4;   // narrow panels: label every other year
+  for (let q = 0; q <= N; q += every) el('text', { x: g.X(q), y: g.h - 5, 'text-anchor': q === 0 ? 'start' : q === N ? 'end' : 'middle', class: 'ax' }, svg).textContent = D.ticks[q] || '';
   el('line', { x1: M.l, x2: M.l + g.iw, y1: g.h - M.b, y2: g.h - M.b, stroke: '#e3dfd7' }, svg);
   const body = el('g', { 'clip-path': `url(#c${p.key})` }, svg);
   // best-to-worst band

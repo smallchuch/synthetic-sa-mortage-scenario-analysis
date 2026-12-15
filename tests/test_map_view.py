@@ -68,11 +68,25 @@ def test_cumulative_metrics_never_fall(run):
             assert all(b >= a - 1e-9 for a, b in zip(d[m], d[m][1:]))
 
 
-def test_colour_range_uses_reference(run):
+def test_colours_diverge_around_baseline(run):
+    """White = the typical SA2 under Baseline; more loss is red, higher prices are purple."""
     _, _, fr = run
     mild = {"sa2": {k: {m: [0.0] * 13 for m in map_view.METRICS} for k in fr["sa2"]}}
-    lo, hi = map_view._domain("loss_rate", "cum", mild, mild, fr)
-    assert lo == 0 and hi > 0
+    sc_loss = map_view._scale("loss_rate", False, fr, mild, fr)
+    assert sc_loss["neutral"][0] == 0.0 and sc_loss["neutral"][-1] > 0
+    assert sc_loss["bad"] > 0 and sc_loss["good"] > 0 and sc_loss["floor"] == 0.0
+    sc_hpi = map_view._scale("hpi", True, mild, fr)
+    assert sc_hpi["good_high"] and sc_hpi["neutral"][-1] == 0.0 and sc_hpi["floor"] is None
+    assert sc_hpi["bad"] > 0          # falling prices are on the red side
+    kinds = {k: r for k, (_, _, _, r) in map_view.METRICS.items()}
+    assert kinds["hpi"] == "high_good" and all(r == "high_bad" for k, r in kinds.items() if k != "hpi")
+
+
+def test_profit_total_is_margin_minus_loss(run):
+    _, res, fr = run
+    c = res.capital.sort_values("quarter")
+    assert fr["totals"]["profit_m"][0] == 0.0
+    assert np.isclose(fr["totals"]["profit_m"][-1], (c.profit.sum() - c.el.sum()) / 1e6, atol=1e-4)
 
 
 def test_five_year_horizon_runs_through_engine_and_map(run):

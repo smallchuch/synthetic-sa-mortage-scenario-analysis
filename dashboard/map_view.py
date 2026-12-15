@@ -9,6 +9,7 @@ switches run in the browser, and a new scenario blends in rather than reloading.
 from __future__ import annotations
 
 import os
+import warnings
 
 import numpy as np
 import pandas as pd
@@ -18,25 +19,30 @@ from stress_engine import scenarios as sc
 HERE = os.path.dirname(os.path.abspath(__file__))
 BOX = 1000.0  # every view is projected into a 1000 x 1000 SVG box
 
-# key -> (label, number format for the browser, tooltip, colour domain rule)
+# key -> (label, number format for the browser, tooltip, which way is good)
+# Colours diverge around a typical area under Baseline at the same quarter: white = normal,
+# purple = better than normal, red = worse. "high_bad" for losses, "high_good" for house prices.
 METRICS = {
     "loss_rate": ("Loss rate", "pct2", "Money lost so far, after mortgage insurance and sale of the home, "
-                  "as a share of the area's lending today.", "cum"),
-    "loss_m": ("Loss $", "money", "Money lost so far in the area, $ millions, after insurance and sale.", "cum"),
+                  "as a share of the area's lending today.", "high_bad"),
+    "loss_m": ("Loss $", "money", "Money lost so far in the area, $ millions, after insurance and sale.", "high_bad"),
     "default_rate": ("Default rate", "pct1", "Share of the area's loans expected to have defaulted "
-                     "(90+ days behind) by this quarter.", "cum"),
+                     "(90+ days behind) by this quarter.", "high_bad"),
     "lgd": ("Loss per default", "pct1", "LGD: the share of a defaulted loan's balance that is lost after the "
-            "home is sold and insurance pays. Higher when prices have fallen further.", "level"),
+            "home is sold and insurance pays. Higher when prices have fallen further.", "high_bad"),
     "ead_m": ("Exposure at default", "money", "EAD: loan balances owed at the point of default so far, "
-              "$ millions. Includes redraw drawn down by borrowers under stress.", "cum"),
+              "$ millions. Includes redraw drawn down by borrowers under stress.", "high_bad"),
     "lvr": ("Loan-to-value", "pct0", "Average loan balance as a share of today's estimated home value. "
-            "Rises as prices fall. Over 100% means negative equity.", "level"),
+            "Rises as prices fall. Over 100% means negative equity.", "high_bad"),
     "hpi": ("Local house prices", "chg0", "Change in the area's home values since today. Some areas "
-            "fall harder than the state average.", "down"),
+            "fall harder than the state average.", "high_good"),
     "unemp": ("Local unemployment", "lvl1", "The area's unemployment rate. Areas that start weaker "
-              "get hit harder as state unemployment rises.", "level"),
+              "get hit harder as state unemployment rises.", "high_bad"),
 }
 TOTALS = {  # portfolio readouts on the right of the map
+    "profit_m": ("Profit after losses", "money", "Earnings so far after credit losses, $ millions: the book's "
+                 "margin before losses (the Profit setting, % of performing lending a year) minus money lost. "
+                 "A loan book earns its margin every quarter, so it makes money unless losses outrun it."),
     "loss_m": ("Loss so far", "money", "Total money lost across the book so far, $ millions, net of "
                "mortgage insurance."),
     "loss_rate": ("Loss rate", "pct2", "Loss so far as a share of all lending today."),
@@ -140,7 +146,9 @@ def frames(res, paths: pd.DataFrame, setup, name: str) -> dict:
                               "lvr0": [q1.lvr_w.sum() / q1.balance.sum()]})
     tot = _cum_frames(f.assign(k=0), "k", tot_start)
     totals = {m: [_r(v) for v in tot[m]] for m in ("loss_rate", "loss_m", "default_rate", "lgd", "lvr")}
-    totals["cet1"] = [_r(v) for v in res.capital.sort_values("quarter").cet1_ratio]
+    cap = res.capital.sort_values("quarter")
+    totals["cet1"] = [_r(v) for v in cap.cet1_ratio]
+    totals["profit_m"] = [_r(v) for v in (cap.profit - cap.el).cumsum() / 1e6]
 
     fac = {}
     for v in FACTORS:
@@ -149,32 +157,46 @@ def frames(res, paths: pd.DataFrame, setup, name: str) -> dict:
             "loans": {str(k): int(n) for k, n in start.loans.items()}}
 
 
-def _domain(key: str, rule: str, *frames: dict) -> list[float]:
-    """Colour range for a metric, taken over every scenario passed in (so colours mean the same
-    thing when the scenario changes: pass the most severe preset as a reference)."""
-    vals = np.array([x for d in frames for s in d["sa2"].values() for x in s[key] if x is not None])
-    if not len(vals):
-        return [0.0, 1.0]
-    if rule == "cum":
-        lo, hi = 0.0, float(np.percentile(vals, 97))
-    elif rule == "down":  # house prices: darker = bigger fall
-        lo, hi = 0.0, float(np.percentile(vals, 3))
-    else:
-        lo, hi = float(np.percentile(vals, 3)), float(np.percentile(vals, 97))
-    if hi == lo:
-        hi = lo + (1e-6 if rule != "down" else -1e-6)
-    return [lo, hi]
+def _scale(key: str, good_high: bool, baseline: dict, *frames: dict) -> dict:
+    """Diverging colour scale for a metric.
+
+    neutral[q] = the median SA2 under Baseline at quarter q (white on the map). The red side
+    runs out to the 97th percentile of how far areas get on the bad side of that, and the purple
+    side to the 97th percentile on the good side, both over every scenario passed in (pass the
+    most severe and the best preset so a colour means the same thing whichever scenario is on
+    screen). Separate reaches per side, because losses can rise a long way but only fall to zero."""
+    base = np.array([[np.nan if x is None else x for x in s[key]] for s in baseline["sa2"].values()], float)
+    with warnings.catch_warnings():  # quarters with no value anywhere (LGD today) stay empty
+        warnings.simplefilter("ignore", RuntimeWarning)
+        neutral = np.nanmedian(base, axis=0) if np.isfinite(base).any() else np.full(base.shape[1], np.nan)
+    sign = -1.0 if good_high else 1.0  # positive deviation = worse
+    dev = []
+    for d in frames:
+        for s in d["sa2"].values():
+            v = np.array([np.nan if x is None else x for x in s[key]], float)
+            dev.append(sign * (v - neutral[: len(v)]))
+    dev = np.concatenate(dev) if dev else np.array([])
+    dev = dev[np.isfinite(dev)]
+    bad = float(np.percentile(dev[dev > 0], 97)) if (dev > 0).any() else 0.0
+    good = float(np.percentile(-dev[dev < 0], 97)) if (dev < 0).any() else 0.0
+    tiny = 1e-6
+    return {"neutral": [None if not np.isfinite(x) else round(float(x), 6) for x in neutral],
+            "bad": max(bad, tiny), "good": max(good, tiny), "good_high": good_high,
+            "floor": None if good_high or key in ("hpi", "unemp") else 0.0}
 
 
-def payload(geo: dict, scen: dict, cmp: dict, quarters: list[str], capital, height: int = 720,
-            reference: dict | None = None) -> dict:
-    """Everything the component draws. `reference` (the most severe preset) fixes the colour
-    range, so a colour means the same loss whichever scenario is on screen."""
-    refs = (scen, cmp) + ((reference,) if reference else ())
+def payload(geo: dict, scen: dict, cmp: dict, quarters: list[str], capital, baseline: dict, height: int = 720,
+            references: tuple = ()) -> dict:
+    """Everything the component draws. `baseline` sets white (normal); `references` (the best and
+    the most severe preset) fix how far the purple and red reach, so a colour means the same
+    thing whichever scenario is on screen."""
+    refs = (scen, cmp, baseline) + tuple(references)
     return {
         "geo": geo, "scen": scen, "cmp": cmp, "quarters": quarters,
-        "metrics": {k: {"label": l, "fmt": f, "tip": t, "domain": _domain(k, r, *refs)}
+        "metrics": {k: {"label": l, "fmt": f, "tip": t, "scale": _scale(k, r == "high_good", baseline, *refs)}
                     for k, (l, f, t, r) in METRICS.items()},
+        "legend_tip": "White = a typical area under Baseline at this point. Purple = better than that, "
+                      "red = worse. The middle number moves with the timeline.",
         "totals": {k: {"label": l, "fmt": f, "tip": t} for k, (l, f, t) in TOTALS.items()},
         "factors": {k: {"label": l, "fmt": f, "tip": t} for k, (l, f, t) in FACTORS.items()},
         "buffer": capital.buffer_floor_ratio, "minimum": capital.minimum_ratio, "height": height,

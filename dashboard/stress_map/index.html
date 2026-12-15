@@ -50,6 +50,7 @@
   /* bottom */
   .bottom { display:grid; grid-template-columns:200px 1fr 210px; align-items:center; }
   .legend .bar { width:180px; height:9px; border-radius:2px; margin:6px 0 3px; }
+  .legend .ends span:nth-child(2) { color:var(--ink); }
   .legend .ends { width:180px; display:flex; justify-content:space-between; font-size:11px; color:var(--mut);
     font-variant-numeric:tabular-nums; }
   .player { display:flex; align-items:center; gap:22px; padding:0 30px; }
@@ -79,6 +80,7 @@
   #tip td + td { padding-left:12px; text-align:right; }
   #tip th { font:500 10.5px "JetBrains Mono",monospace; color:#bdbdbd; text-align:right; padding-left:12px; letter-spacing:.06em; }
   #tip tr.cur td { color:#d9c8ef; font-weight:700; }
+  #tip .sw { display:inline-block; width:8px; height:8px; border-radius:2px; margin-left:6px; vertical-align:0; }
 </style></head>
 <body>
 <div id="app">
@@ -89,7 +91,7 @@
     <div class="side right" id="totals"></div>
   </div>
   <div class="bottom">
-    <div class="legend"><div class="mono" id="lgTitle"></div><div class="bar" id="lgBar"></div><div class="ends"><span id="lgLo"></span><span id="lgHi"></span></div></div>
+    <div class="legend"><div class="mono" id="lgTitle"></div><div class="bar" id="lgBar"></div><div class="ends"><span id="lgLo"></span><span id="lgMid"></span><span id="lgHi"></span></div></div>
     <div class="player">
       <button class="play" id="play" aria-label="Play"></button>
       <div class="track" id="track"><div class="rail"></div><div class="fill" id="fill"></div><div class="bubble" id="bubble"></div><div class="thumb" id="thumb"></div></div>
@@ -104,7 +106,10 @@
 // blends from what is on screen to the new values: no reloads, no jumps.
 const QMS = 480;                            // ms per quarter while playing
 const BLEND = 650;                          // ms to blend to a new scenario
-const PAL = ['#efe9df','#e3d8ea','#cbb5db','#ab8bc8','#8a67b0','#65468e','#3f2763'].map(h => [1,3,5].map(i => parseInt(h.substr(i,2),16)));
+// Diverging colours: white = a typical area under Baseline at the same quarter, purple = better, red = worse.
+const hex = h => [1,3,5].map(i => parseInt(h.substr(i,2),16));
+const GOOD = ['#fdfcfa','#e6dcef','#c4acd9','#9a7bbf','#7a5c9e','#553a7d'].map(hex);
+const BAD = ['#fdfcfa','#f5d9cf','#e9ab97','#d4735a','#b8432f','#8c2a1b'].map(hex);
 const NULLC = [232,228,220];
 const SVGNS = 'http://www.w3.org/2000/svg';
 const PLAY = '<svg width="14" height="16"><path d="M2 1 L13 8 L2 15Z" fill="#fff"/></svg>';
@@ -127,7 +132,7 @@ let blendAt = -1e9;                         // when new data arrived; screen ble
 // ---------- helpers ----------
 const F = {
   pct2: v => (v * 100).toFixed(2) + '%', pct1: v => (v * 100).toFixed(1) + '%', pct0: v => (v * 100).toFixed(0) + '%',
-  money: v => '$' + (Math.abs(v) >= 100 ? v.toFixed(0) : v.toFixed(1)) + 'm',
+  money: v => (v < -0.05 ? '−' : '') + '$' + (Math.abs(v) >= 100 ? Math.abs(v).toFixed(0) : Math.abs(v).toFixed(1)) + 'm',
   chg0: v => (v > 0.0005 ? '+' : '') + (v * 100).toFixed(0) + '%', lvl1: v => v.toFixed(1) + '%', lvl2: v => v.toFixed(2) + '%',
 };
 const fmt = (f, v) => (v === null || v === undefined || Number.isNaN(v)) ? '–' : F[f](v);
@@ -142,12 +147,19 @@ const ease = k => k < .5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
 const lerp = (a, b, k) => (a === null || a === undefined) ? b : (b === null || b === undefined) ? a : a + (b - a) * k;
 const mix = (a, b, k) => a.map((c, j) => c + (b[j] - c) * k);
 const rgb = c => `rgb(${c[0] | 0},${c[1] | 0},${c[2] | 0})`;
-function colour(metric, v) {
-  if (v === null || v === undefined) return NULLC;
-  const [lo, hi] = D.metrics[metric].domain;
-  let x = (v - lo) / (hi - lo); x = Math.min(Math.max(x, 0), 1) * (PAL.length - 1);
-  const i = Math.min(Math.floor(x), PAL.length - 2), k = x - i;
-  return PAL[i].map((c, j) => c + (PAL[i + 1][j] - c) * k);
+const ramp = (pal, x) => { x = Math.min(Math.max(x, 0), 1) * (pal.length - 1); const i = Math.min(Math.floor(x), pal.length - 2), k = x - i; return pal[i].map((c, j) => c + (pal[i + 1][j] - c) * k); };
+function colour(metric, v, t) {
+  const sc = D.metrics[metric].scale, mid = at(sc.neutral, t);
+  if (v === null || v === undefined || mid === null || mid === undefined) return NULLC;
+  const worse = (sc.good_high ? -1 : 1) * (v - mid);
+  return worse >= 0 ? ramp(BAD, worse / sc.bad) : ramp(GOOD, -worse / sc.good);
+}
+function legendAt(t) {                      // value at each end of the bar and the white middle, for quarter t
+  const sc = D.metrics[S.metric].scale, mid = at(sc.neutral, t);
+  if (mid === null || mid === undefined) return null;
+  let lo = mid - (sc.good_high ? sc.bad : sc.good), hi = mid + (sc.good_high ? sc.good : sc.bad);
+  if (sc.floor !== null && sc.floor !== undefined) lo = Math.max(lo, sc.floor);
+  return [lo, mid, hi];
 }
 const el = (tag, attrs = {}, html) => { const e = document.createElement(tag); Object.entries(attrs).forEach(([k, v]) => e.setAttribute(k, v)); if (html !== undefined) e.innerHTML = html; return e; };
 const svgEl = (tag, attrs = {}) => { const e = document.createElementNS(SVGNS, tag); Object.entries(attrs).forEach(([k, v]) => e.setAttribute(k, v)); return e; };
@@ -172,11 +184,22 @@ function syncTop() {
   mBox.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.k === S.metric));
   document.querySelectorAll('#split button').forEach(b => b.classList.toggle('on', b.dataset.v === String(S.split)));
   document.querySelectorAll('#view button').forEach(b => b.classList.toggle('on', b.dataset.v === S.view));
-  const m = D.metrics[S.metric], [lo, hi] = m.domain;
-  document.getElementById('lgTitle').innerHTML = m.label + info(m.tip);
-  document.getElementById('lgBar').style.background = `linear-gradient(90deg, ${PAL.map(rgb).join(',')})`;
+  const m = D.metrics[S.metric];
+  document.getElementById('lgTitle').innerHTML = m.label + info(m.tip + ' ' + D.legend_tip);
+  legendKey = null; drawLegend(S.t);
+}
+let legendKey = null;
+function drawLegend(t) {
+  const m = D.metrics[S.metric], ends = legendAt(t), key = S.metric + ':' + (ends ? ends.map(v => fmt(m.fmt, v)).join('|') : '-');
+  if (key === legendKey) return; legendKey = key;
+  const bar = document.getElementById('lgBar');
+  if (!ends) { bar.style.background = rgb(NULLC); ['lgLo', 'lgMid', 'lgHi'].forEach(id => document.getElementById(id).textContent = '–'); return; }
+  const [lo, mid, hi] = ends, stops = [];
+  for (let i = 0; i <= 12; i++) { const v = lo + (hi - lo) * i / 12; stops.push(rgb(colour(S.metric, v, t))); }
+  bar.style.background = `linear-gradient(90deg, ${stops.join(',')})`;
   document.getElementById('lgLo').textContent = fmt(m.fmt, lo);
-  document.getElementById('lgHi').textContent = fmt(m.fmt, hi) + (S.metric.endsWith('rate') || S.metric.endsWith('_m') ? '+' : '');
+  document.getElementById('lgMid').textContent = fmt(m.fmt, mid);
+  document.getElementById('lgHi').textContent = fmt(m.fmt, hi);
 }
 
 // ---------- maps ----------
@@ -287,7 +310,8 @@ function areaTip(s, t) {
   const qi = Math.round(t), n = D.scen.loans[s.code] || 0;
   let h = `<b>${s.name}</b><div class="sub">${s.sa4} · ${n} loans · ${qi === 0 ? 'Today' : D.quarters[qi]}</div>`;
   h += `<table><tr><td></td><th>${D.scen.name.toUpperCase()}</th><th>${D.cmp.name.toUpperCase()}</th></tr>`;
-  rows.forEach(k => { const f = D.metrics[k].fmt; h += `<tr class="${k === S.metric ? 'cur' : ''}"><td>${D.metrics[k].label}</td><td>${fmt(f, at(a[k], t))}</td><td>${fmt(f, at(b[k], t))}</td></tr>`; });
+  const cell = (k, v) => `<td>${fmt(D.metrics[k].fmt, v)}<i class="sw" style="background:${rgb(colour(k, v, t))}"></i></td>`;
+  rows.forEach(k => { h += `<tr class="${k === S.metric ? 'cur' : ''}"><td>${D.metrics[k].label}</td>${cell(k, at(a[k], t))}${cell(k, at(b[k], t))}</tr>`; });
   h += '</table>';
   if (n < 30) h += '<div class="sub" style="margin-top:5px">Few loans here: read with care</div>';
   return h;
@@ -303,8 +327,8 @@ function render(now) {
     ['adl', 'sa'].forEach(v => {
       mp.paths[v].forEach(p => {
         const d = sc.sa2[p.code]; if (!d) return;
-        let c = colour(S.metric, at(d[S.metric], t));
-        if (sw < 1) c = mix(colour(prevMetric, at(d[prevMetric], t)), c, k);
+        let c = colour(S.metric, at(d[S.metric], t), t);
+        if (sw < 1) c = mix(colour(prevMetric, at(d[prevMetric], t), t), c, k);
         if (bk < 1 && p.from) c = mix(p.from, c, bk);
         p.c = c; p.el.style.fill = rgb(c);
         p.el.style.fillOpacity = (sc.loans[p.code] || 0) < 30 ? .55 : 1;
@@ -326,12 +350,14 @@ function render(now) {
     const a = blendArr(o, D.scen.totals[o.k]); o.cur = a;
     o.shown = at(a, t); const b = at(D.cmp.totals[o.k], t);
     o.val.textContent = fmt(o.f.fmt, o.shown); o.vs.textContent = `${D.cmp.name}: ${fmt(o.f.fmt, b)}`;
+    if (o.k === 'profit_m') o.val.classList.toggle('bad', o.shown !== null && o.shown < 0);
     if (o.k === 'cet1') { o.val.classList.toggle('bad', o.shown !== null && o.shown < D.buffer); o.sp.draw(a, D.cmp.totals.cet1, t); }
   });
   const pct = (t / N * 100) + '%';
   thumb.style.left = pct; fill.style.width = pct; bubble.style.left = pct;
   const qi = Math.round(t); bubble.textContent = qi === 0 ? 'Today' : D.quarters[qi];
   ticks.forEach((e, i) => e.classList.toggle('on', i <= t + 1e-6));
+  drawLegend(t);
   if (hovered) { tip.innerHTML = areaTip(hovered, t); tip.classList.add('show'); placeTip(); }
   else if (tipText) { tip.textContent = tipText; tip.classList.add('show'); placeTip(); }
   else tip.classList.remove('show');
