@@ -216,26 +216,38 @@ segment and SA4 tables, the SA2 concentration and the capital sensitivity grid, 
 
     streamlit run dashboard/app.py
 
-Sidebar: pick a preset as the starting point and a scenario to compare against,
-then move the sliders for the cash rate, house prices and unemployment (peak,
-quarters to peak, recovery speed) and the capital settings (starting CET1,
-`pit_weight`, profit). The page shows:
+Scenario pills along the top pick a preset (Best, Baseline, the five single-story
+presets, Worst = SEVERE); "vs" picks the comparison for the map; **Capital** holds
+the capital settings (starting CET1, `pit_weight`, profit). Explanations sit in
+hover tooltips. The dashboard runs **5 years (20 quarters)** by building its
+`Setup` with `horizon_quarters=20`; the engine default, presets and Stages 1-4
+stay at 12 quarters. Three tabs:
 
-* **Headline**: 12-quarter net loss, loss rate, share of loans defaulting, LGD and
-  the CET1 trough, each against the comparison, plus a warning when CET1 crosses
-  the buffer line or the minimum, and the `scenarios.check` plausibility notes.
-* **Over time**: the three macro paths, then the cumulative loss rate, defaults
-  per quarter, the CET1 ratio against the 9.25% and 4.5% lines, and the change in
-  RWA, all quarter by quarter.
-* **Where the loss sits**: concentration by segment and a map of loss rate by SA2.
-* **Why it moved**: the Shapley PD / EAD / LGD split against the comparison.
-* **Challenge**: the four tests below, on demand.
+* **Map**: the SA2 choropleth plays quarter by quarter with the macro paths and
+  portfolio totals beside it (component: `dashboard/stress_map`).
+* **Over time**: the scenario set-up (component: `dashboard/curve_editor`). A
+  preset draws the cash rate, house price and unemployment curves; grab any curve
+  and pull to reshape it (nearby quarters bend with it, Shift moves one quarter).
+  Best, Baseline and Worst stay as reference lines with a shaded Best-to-Worst
+  band. Let go and the engine reruns; the outcome row (loss so far, CET1 against
+  the buffer and minimum, defaults per quarter) blends to the new numbers.
+  `dashboard/curves.py` turns a dragged curve into `PathSpec.keypoints` at every
+  quarter, so the engine runs exactly the curve on screen. The Best case lives in
+  `curves.py`, not the preset file, so Stage 1-4 outputs are unchanged.
+* **Breaking point**: a reverse stress test on the scenario on screen. Every path
+  is blended from Baseline (0x) to the scenario (1x) and on to 2x
+  (`scenarios.blend`), nine engine runs, and the CET1 low point is plotted
+  against the buffer and minimum lines with the crossing points marked.
+
+There are no confidence bands: Best, Baseline and Worst are fixed stories, and a
+band would need a stochastic scenario generator (Monte Carlo), which the project
+leaves out.
 
 It adds no modelling. `Setup` is built once (about 1 second for 50,000 loans);
-each new scenario is one `Setup.run_paths` (about 2-3 seconds) and is cached, and
-capital sliders reuse the cached loss result. A slider left where the preset put
-it keeps the preset's own path, so SEVERE's hike-then-cut cash rate survives
-until you move a cash-rate slider.
+each new scenario is one `Setup.run_paths` (about 5-7 seconds over 20 quarters)
+and is cached, and capital sliders reuse the cached loss result. A curve left
+where the preset put it keeps the preset's own path spec, so an untouched preset
+hits the cache. The full `challenge.py` tests below stay on the command line.
 
 ### Challenge (`challenge.py`)
 

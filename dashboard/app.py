@@ -1,17 +1,27 @@
 """Stress-testing dashboard for the synthetic SA mortgage book (Stage 5: reporting).
 
-The SA2 map is the main view: pick a scenario, press play, and watch losses,
-defaults, LGD, EAD or LVR spread across South Australia quarter by quarter, with
-the macro paths and portfolio totals moving alongside. Other tabs hold the
-curves, the drivers of the loss and the challenge tests.
+Three tabs:
+
+* Map: the SA2 map. Press play and watch losses, defaults, LGD, EAD or LVR
+  spread across South Australia quarter by quarter.
+* Over time: the scenario set-up. A preset draws the cash rate, house price and
+  unemployment curves; drag any curve to reshape it. Best, Baseline and Worst
+  stay on every chart as reference lines, and the outcome row (loss, capital,
+  defaults) reruns when a curve is let go.
+* Breaking point: a reverse stress test. How much worse than the scenario on
+  screen before the bank's capital falls through its buffer and minimum?
+
+The dashboard runs a 5-year horizon (20 quarters) through the engine's own
+`horizon_quarters` setting; the engine, presets and Stage 1-4 scripts keep
+their 3-year default.
 
 Run from the repository root, after building output/sa_mortgages.sqlite:
 
     streamlit run dashboard/app.py
 
 Every number comes from the placeholder PD, EAD and LGD models of Stages 2-3.
-The dashboard adds no modelling: it calls `expected_loss.Setup` (built once)
-and `Setup.run_paths` per scenario, exactly as the command-line scripts do.
+The dashboard adds no modelling: it builds `expected_loss.Setup` once and calls
+`Setup.run_paths` per scenario, exactly as the command-line scripts do.
 """
 from __future__ import annotations
 
@@ -20,34 +30,35 @@ import os
 import sys
 from dataclasses import replace
 
+import numpy as np
 import pandas as pd
-import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 import streamlit.components.v1 as components
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, ROOT)
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, HERE)
+import curves as cv  # noqa: E402
 import map_view  # noqa: E402
 import theme as th  # noqa: E402
 from stress_engine import challenge as ch  # noqa: E402
 from stress_engine import expected_loss as el  # noqa: E402
+from stress_engine import lgd_ead as le  # noqa: E402
+from stress_engine import pd_model as pdm  # noqa: E402
 from stress_engine import scenarios as sc  # noqa: E402
 
 DB = os.environ.get("SA_MORTGAGE_DB", os.path.join(ROOT, "output", "sa_mortgages.sqlite"))
-SHORT = {"BASE": "Normal", "RATE_100": "Rates +1%", "RATE_200": "Rates +2%", "HPI_15": "Prices −15%",
-         "HPI_30": "Prices −30%", "UNEMP_8": "Unemployment 8%", "SEVERE": "Severe"}
-VARS = {  # variable -> (label, slider unit scale, back to model units, help)
-    "cash_rate": ("Cash rate", 1, 1, "Rise (or fall) in the RBA cash rate at its peak, in basis points (100bp = 1%)."),
-    "sa_hpi_change_from_now": ("House prices", 100, 0.01, "SA home values at the low point, % change from today."),
-    "sa_unemployment_rate": ("Unemployment", 1, 1, "SA unemployment rate at its peak, %."),
-}
-
-# The map is a small custom component (plain HTML + JS, no build step). It stays mounted across reruns,
-# so a new scenario blends in on screen instead of reloading the map.
-stress_map = components.declare_component("stress_map", path=os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                                                                          "stress_map"))
+HORIZON = 20  # quarters shown on the dashboard (5 years). The engine default stays 12.
+SHORT = {"BEST": "Best", "BASE": "Baseline", "RATE_100": "Rates +1%", "RATE_200": "Rates +2%",
+         "HPI_15": "Prices −15%", "HPI_30": "Prices −30%", "UNEMP_8": "Unemployment 8%", "SEVERE": "Worst"}
+BEST, CURVES = cv.BEST, cv.CURVES
+REFS = {"best": "BEST", "base": "BASE", "worst": "SEVERE"}
+# Both components are plain HTML + JS (no build step). They stay mounted across reruns,
+# so new numbers blend in on screen instead of reloading.
+stress_map = components.declare_component("stress_map", path=os.path.join(HERE, "stress_map"))
+curve_editor = components.declare_component("curve_editor", path=os.path.join(HERE, "curve_editor"))
 
 st.set_page_config(page_title="SA mortgage stress test", layout="wide", initial_sidebar_state="collapsed")
 st.markdown(th.CSS, unsafe_allow_html=True)
@@ -58,18 +69,23 @@ st.markdown(th.CSS, unsafe_allow_html=True)
 # ----------------------------------------------------------------------------
 @st.cache_resource(show_spinner="Loading the loan book (once)...")
 def get_setup(db: str):
-    return ch.default_setup(db)
+    """The Stage 4 setup (as challenge.default_setup) with the calendar stretched to HORIZON quarters."""
+    book, areas = pdm.load_book(db)
+    cfg = sc.load_config()
+    anchors = replace(cfg.anchors, horizon_quarters=HORIZON)
+    pd_model = pdm.LogisticPD.from_config(book=book, areas=areas, anchors=anchors)
+    setup = el.Setup.build(book, areas, anchors, pd_model, le.SimpleEAD.from_config(), le.CollateralLGD.from_config())
+    return setup, cfg
 
 
-@st.cache_resource(max_entries=12, show_spinner=False)
+@st.cache_resource(max_entries=16, show_spinner=False)
 def get_loss(db: str, scenario_json: str):
     setup, _ = get_setup(db)
-    scen = sc.scenario_from_dict(json.loads(scenario_json))
-    sp = sc.build_paths(scen, setup.anchors)
+    sp = sc.build_paths(sc.scenario_from_dict(json.loads(scenario_json)), setup.anchors)
     return setup.run_paths(sp, sc.to_sa2(sp, setup.areas, setup.anchors)).loss, sp
 
 
-@st.cache_resource(max_entries=24, show_spinner=False)
+@st.cache_resource(max_entries=32, show_spinner=False)
 def get_result(db: str, scenario_json: str, capital_json: str):
     setup, _ = get_setup(db)
     loss, sp = get_loss(db, scenario_json)
@@ -89,36 +105,47 @@ def get_shapes(db: str):
     return map_view.shapes(setup.areas)
 
 
-@st.cache_data(show_spinner="Rerunning the engine many times...")
-def get_challenge(db: str, which: str):
+@st.cache_data(max_entries=8, show_spinner=False)
+def get_breaking(db: str, scenario_json: str, capital_json: str):
+    """Capital ratio low point as the scenario is scaled: severity k blends Baseline (0) to the
+    scenario (1) and beyond, quarter by quarter, on every path (scenarios.blend)."""
     setup, cfg = get_setup(db)
-    return {"macro": ch.macro_sensitivity, "assumptions": ch.assumption_sensitivity,
-            "reverse": ch.reverse_stress, "grid": ch.breach_grid}[which](setup, cfg)
+    capital = replace(setup.capital_settings, **json.loads(capital_json))
+    bp = sc.build_paths(cfg.presets["BASE"], setup.anchors)
+    spth = sc.build_paths(sc.scenario_from_dict(json.loads(scenario_json)), setup.anchors)
+    rows = []
+    for k in np.round(np.arange(0, 2.01, 0.25), 2):
+        p = sc.blend(bp, spth, float(k), scenario_id=f"x{k:g}")
+        r = ch.summarise(ch.run_state_paths(setup, p, capital))
+        rows.append({"severity": float(k), "cet1_trough": r["cet1_trough"], "loss_rate": r["loss_rate_net"],
+                     "unemployment": p.sa_unemployment_rate.max(), "prices": p.sa_hpi_change_from_now.min(),
+                     "cash_rate": p.cash_rate.max()})
+    return pd.DataFrame(rows)
 
 
 if not os.path.exists(DB):
     st.error(f"No database at {DB}. Build it first (README, Quick start, steps 1-2).")
     st.stop()
 setup, cfg = get_setup(DB)
-presets = list(cfg.presets)
+PRESETS = {"BEST": BEST, **cfg.presets}
+order = ["BEST", "BASE", "RATE_100", "RATE_200", "HPI_15", "HPI_30", "UNEMP_8", "SEVERE"]
+presets = [p for p in order if p in PRESETS] + [p for p in PRESETS if p not in order]
 s0 = setup.capital_settings
 
 
+def display_path(scenario: sc.Scenario) -> dict[str, list[float]]:
+    return cv.display_path(scenario, setup.anchors)
+
+
 # ----------------------------------------------------------------------------
-# Scenario state: a preset, optionally adjusted in the "Adjust" panel
+# Scenario state: a preset, optionally reshaped by dragging its curves
 # ----------------------------------------------------------------------------
-def load_preset():
-    """Copy the chosen preset's parameters into the adjust sliders."""
+def on_preset():
     if st.session_state.preset is None:  # clicking the active pill deselects it: keep the last one
         st.session_state.preset = st.session_state.last_preset
     st.session_state.last_preset = st.session_state.preset
-    p = cfg.presets[st.session_state.preset].paths
-    for v, (_, scale, _, _) in VARS.items():
-        spec = p[v]
-        st.session_state[f"{v}_peak"] = (round(spec.peak * scale, 1) if v == "sa_unemployment_rate"
-                                         else int(round(spec.peak * scale)))
-        st.session_state[f"{v}_q"] = spec.quarters_to_peak
-        st.session_state[f"{v}_rec"] = int(round(spec.recovery_per_quarter * 100))
+    st.session_state.round += 1          # new token: the curve editor adopts the preset's curves
+    st.session_state.drawn = None
 
 
 def reset_capital():
@@ -129,76 +156,56 @@ def reset_capital():
 
 if "preset" not in st.session_state:
     st.session_state.preset = st.session_state.last_preset = "SEVERE"
-    load_preset()
+    st.session_state.round, st.session_state.drawn, st.session_state.applied = 0, None, 0
     reset_capital()
-# Keep slider values alive across interrupted reruns and while the Adjust panel is closed
-# (Streamlit drops widget state for widgets it did not draw in the last run).
-for _k in [f"{v}_{p}" for v in VARS for p in ("peak", "q", "rec")] + ["cet1", "pit", "ppp", "last_preset"]:
+for _k in ["cet1", "pit", "ppp", "last_preset"]:  # keep values alive while the Capital panel is closed
     st.session_state[_k] = st.session_state[_k]
+token = f"{st.session_state.preset}:{st.session_state.round}"
+
+# What the curve editor sent back last (it keeps its own value between reruns).
+_val = st.session_state.get("curves")
+if _val and _val.get("token") == token and _val.get("n", 0) != st.session_state.applied:
+    st.session_state.drawn, st.session_state.applied = _val["values"], _val["n"]
 
 
-def scenario_from_sliders() -> sc.Scenario:
-    """Keep the preset's own path for any variable whose sliders were not moved (keeps keypoint shapes)."""
-    base = cfg.presets[st.session_state.preset]
-    changes = {}
-    for v, (_, _, back, _) in VARS.items():
-        spec = base.paths[v]
-        new = {"peak": st.session_state[f"{v}_peak"] * back, "quarters_to_peak": st.session_state[f"{v}_q"],
-               "recovery_per_quarter": st.session_state[f"{v}_rec"] / 100}
-        if (abs(new["peak"] - spec.peak) > 1e-9 or new["quarters_to_peak"] != spec.quarters_to_peak
-                or abs(new["recovery_per_quarter"] - spec.recovery_per_quarter) > 1e-9):
-            changes[v] = new
-    if not changes:
-        return base
-    return sc.customise(base, scenario_id="CUSTOM", name=f"{SHORT[base.scenario_id]}, adjusted", **changes)
+def current_scenario() -> sc.Scenario:
+    """The preset, with any dragged curve replaced by its hand-drawn quarterly path (PathSpec.keypoints)."""
+    return cv.reshape(PRESETS[st.session_state.preset], st.session_state.drawn, setup.anchors)
 
 
 # ----------------------------------------------------------------------------
 # Header and controls (shared by every tab)
 # ----------------------------------------------------------------------------
-st.markdown('<p class="eyebrow">SA mortgage book · stress test</p>', unsafe_allow_html=True)
+st.markdown('<p class="eyebrow">SA mortgage book · stress test · 5 years</p>', unsafe_allow_html=True)
 c_scen, c_vs, c_cmp, c_adj = st.columns([7.2, 0.5, 1.6, 1.1], vertical_alignment="center")
-c_scen.segmented_control("Scenario", presets, key="preset", on_change=load_preset, format_func=SHORT.get,
+c_scen.segmented_control("Scenario", presets, key="preset", on_change=on_preset, format_func=SHORT.get,
                          label_visibility="collapsed")
 c_vs.markdown('<div class="vs-label">vs</div>', unsafe_allow_html=True)
 compare = c_cmp.selectbox("Compare with", presets, index=presets.index("BASE"), format_func=SHORT.get,
-                          label_visibility="collapsed")
-scen = scenario_from_sliders()
+                          label_visibility="collapsed", help="The map's side-by-side view compares against this.")
+scen = current_scenario()
 custom_capital = (abs(st.session_state.cet1 - s0.starting_cet1_ratio * 100) > 1e-9 or abs(st.session_state.pit - s0.pit_weight) > 1e-9
                   or abs(st.session_state.ppp - s0.pre_provision_profit_rate_pa * 100) > 1e-9)
-with c_adj.popover("Adjust ●" if scen.scenario_id == "CUSTOM" or custom_capital else "Adjust", width="stretch"):
-    meta = sc.VARIABLES
-    cols = st.columns(3)
-    for col, (v, (label, scale, _, tip)) in zip(cols, VARS.items()):
-        m = meta[v]
-        col.markdown(f"##### {label}", help=tip)
-        if v == "sa_unemployment_rate":
-            col.slider("Peak (%)", float(m.slider_min), float(m.slider_max), step=0.1, key=f"{v}_peak")
-        else:
-            col.slider("Peak change" + (" (bp)" if v == "cash_rate" else " (%)"), int(m.slider_min * scale),
-                       int(m.slider_max * scale), step=int(m.slider_step * scale) or 1, key=f"{v}_peak")
-        col.slider("Quarters to peak", 1, 12, key=f"{v}_q", help="How fast the shock builds.")
-        col.slider("Recovery per quarter (%)", 0, 50, key=f"{v}_rec",
-                   help="After the peak, the share of the remaining gap back to today that closes each quarter.")
-    st.markdown("##### Bank capital", help="Settings for the capital ratio. They change capital, not losses.")
-    k = st.columns(3)
-    k[0].slider("Starting capital ratio (%)", 8.0, 14.0, step=0.25, key="cet1",
-                help="CET1 ratio today: the bank's own capital over its risk-weighted lending.")
-    k[1].slider("Risk weights follow the scenario", 0.0, 1.0, step=0.05, key="pit",
-                help="0 = risk weights stay at today's level; 1 = they rise fully with stressed PDs (pit_weight).")
-    k[2].slider("Profit before losses (% a year)", 0.0, 2.0, step=0.1, key="ppp",
-                help="Earnings that rebuild capital each quarter, as a % of lending a year.")
-    b = st.columns(2)
-    b[0].button("Reset to preset", on_click=load_preset, width="stretch")
-    b[1].button("Reset capital", on_click=reset_capital, width="stretch")
-    if scen.scenario_id == "CUSTOM" and any(cfg.presets[st.session_state.preset].paths[v].keypoints for v in VARS):
-        st.caption("A moved slider replaces that preset's hand-drawn path with a simple ramp.")
+with c_adj.popover("Capital ●" if custom_capital else "Capital", width="stretch",
+                   help="Bank capital settings. They change the capital ratio, not the losses."):
+    st.slider("Starting capital ratio (%)", 8.0, 14.0, step=0.25, key="cet1",
+              help="CET1 ratio today: the bank's own capital over its risk-weighted lending.")
+    st.slider("Risk weights follow the scenario", 0.0, 1.0, step=0.05, key="pit",
+              help="0 = risk weights stay at today's level; 1 = they rise fully with stressed PDs (pit_weight).")
+    st.slider("Profit before losses (% a year)", 0.0, 2.0, step=0.1, key="ppp",
+              help="Earnings that rebuild capital each quarter, as a % of lending a year.")
+    st.button("Reset", on_click=reset_capital, width="stretch")
 
 cap = {"starting_cet1_ratio": st.session_state.cet1 / 100, "pit_weight": st.session_state.pit,
        "pre_provision_profit_rate_pa": st.session_state.ppp / 100}
 cap_json = json.dumps(cap, sort_keys=True)
-scen_json = json.dumps(sc.scenario_to_dict(scen), sort_keys=True)
-cmp_json = json.dumps(sc.scenario_to_dict(cfg.presets[compare]), sort_keys=True)
+
+
+def sj(s_: sc.Scenario) -> str:
+    return json.dumps(sc.scenario_to_dict(s_), sort_keys=True)
+
+
+scen_json, cmp_json = sj(scen), sj(PRESETS[compare])
 res, paths = get_result(DB, scen_json, cap_json)
 cmp_res, cmp_paths = get_result(DB, cmp_json, cap_json)
 s = replace(s0, **cap)
@@ -207,165 +214,108 @@ cmp_label = SHORT[compare]
 for w in sc.check(paths):
     st.toast(w)
 
-tab_map, tab_time, tab_why, tab_challenge = st.tabs(["Map", "Over time", "Drivers", "Challenge"])
+tab_map, tab_time, tab_break = st.tabs(["Map", "Over time", "Breaking point"])
 
 # ----------------------------------------------------------------------------
 # 1. Map (the main view)
 # ----------------------------------------------------------------------------
 quarters = ["Today"] + list(paths.sort_values("quarter").period)
 with tab_map:
-    worst = json.dumps(sc.scenario_to_dict(cfg.presets["SEVERE"]), sort_keys=True)
     stress_map(data=map_view.payload(get_shapes(DB), get_frames(DB, scen_json, cap_json, scen_label),
                                      get_frames(DB, cmp_json, cap_json, cmp_label), quarters, s, height=720,
-                                     reference=get_frames(DB, worst, cap_json, "Severe")),
+                                     reference=get_frames(DB, sj(PRESETS["SEVERE"]), cap_json, "Worst")),
                key="stress_map", default=None)
 
 
-def title(text: str, tip: str):
-    st.markdown(f"##### {text}", help=tip)
+# ----------------------------------------------------------------------------
+# 2. Over time: drag the scenario, watch the outcome
+# ----------------------------------------------------------------------------
+def outcomes(r) -> dict[str, list]:
+    """Quarter 0 (today) .. HORIZON of the three outcome lines."""
+    q = r.by_quarter.sort_values("quarter")
+    n = len(setup.pd_today_q)
+    return {"loss": [0.0] + [round(float(x), 6) for x in q.cum_loss_rate_net],
+            "cet1": [round(float(x), 6) for x in r.capital.sort_values("quarter").cet1_ratio],
+            "defaults": [None] + [round(float(x) / n, 6) for x in q.expected_defaults]}
 
 
-# ----------------------------------------------------------------------------
-# 2. Over time
-# ----------------------------------------------------------------------------
 with tab_time:
-    def pair(df_s, df_c, y, fmt, height=230, hlines=()):
-        x0 = df_c.quarter
-        fig = th.lines(x0, [(cmp_label, df_c[y], th.COMPARE, True), (scen_label, df_s[y], th.ACCENT, False)],
-                       height, fmt, hlines)
-        return fig.update_xaxes(tickvals=[0, 4, 8, 12], ticktext=[quarters[i] for i in (0, 4, 8, 12)])
-
-    def with_today(p):
-        today = {"quarter": 0, **{v: setup.anchors.start[v] for v in VARS}}
-        return pd.concat([pd.DataFrame([today]), p]).sort_values("quarter")
-
-    ps, pc = with_today(paths), with_today(cmp_paths)
-    c = st.columns(3)
-    for col, (v, lbl, fmt, tip) in zip(c, [
-            ("cash_rate", "Cash rate", ".2f", "RBA cash rate, %."),
-            ("sa_hpi_change_from_now", "House prices", ".0%", "SA home values, change from today."),
-            ("sa_unemployment_rate", "Unemployment", ".1f", "SA unemployment rate, %.")]):
-        with col:
-            title(lbl, tip)
-            st.plotly_chart(pair(ps, pc, v, fmt), width="stretch", config={"displayModeBar": False})
-
-    q_s, q_c = res.by_quarter.copy(), cmp_res.by_quarter.copy()
-    for q in (q_s, q_c):
-        q["default_rate_q"] = q.expected_defaults / len(setup.pd_today_q)
-    c = st.columns(2)
-    with c[0]:
-        title("Loss so far", "Running total of money lost, net of mortgage insurance, as a share of today's lending.")
-        st.plotly_chart(pair(q_s, q_c, "cum_loss_rate_net", ".2%"), width="stretch", config={"displayModeBar": False})
-    with c[1]:
-        title("Loans defaulting each quarter", "Share of all loans expected to default (90+ days behind) in each quarter.")
-        st.plotly_chart(pair(q_s, q_c, "default_rate_q", ".2%"), width="stretch", config={"displayModeBar": False})
-    c = st.columns(2)
-    with c[0]:
-        title("Capital ratio", "CET1 = capital after losses and profit, over risk-weighted lending. Below the buffer "
-              "line, dividends and bonuses are restricted; below the minimum, the regulator steps in.")
-        st.plotly_chart(pair(res.capital, cmp_res.capital, "cet1_ratio", ".1%",
-                             hlines=[(s.buffer_floor_ratio, f"Buffer {s.buffer_floor_ratio:.2%}", th.AMBER),
-                                     (s.minimum_ratio, f"Minimum {s.minimum_ratio:.1%}", th.RED)]),
-                        width="stretch", config={"displayModeBar": False})
-    with c[1]:
-        title("Risk-weighted lending", "Change in risk-weighted assets from today: riskier loans need more capital.")
-        st.plotly_chart(pair(res.capital, cmp_res.capital, "rwa_change_from_start", ".0%"),
-                        width="stretch", config={"displayModeBar": False})
-    with st.expander("Data"):
-        st.dataframe(q_s.merge(res.capital.drop(columns="scenario_id"), on="quarter", how="outer"), width="stretch")
+    ref_res = {k: get_result(DB, sj(PRESETS[v]), cap_json)[0] for k, v in REFS.items()}
+    ref_curves = {k: display_path(PRESETS[v]) for k, v in REFS.items()}
+    ref_out = {k: outcomes(r) for k, r in ref_res.items()}
+    mine_out = outcomes(res)
+    preset_curves = display_path(PRESETS[st.session_state.preset])
+    mine_curves = display_path(scen)
+    panels = [{"key": v, "kind": "edit", "label": c[0], "tip": c[1], "fmt": c[2], "min": c[4], "max": c[5],
+               "step": c[6], "preset": preset_curves[v], "mine": mine_curves[v],
+               **{k: ref_curves[k][v] for k in REFS}} for v, c in CURVES.items()]
+    out_meta = [
+        ("loss", "Loss so far", "pct2", "Running total of money lost, after mortgage insurance and the sale of the "
+         "home, as a share of today's lending.", [], True),
+        ("cet1", "Capital ratio", "pct1", "CET1: the bank's own capital over its risk-weighted lending. Below the "
+         "buffer line dividends and bonuses stop; below the minimum the regulator steps in.",
+         [{"v": s.buffer_floor_ratio, "label": "Buffer", "color": "#b67e00"},
+          {"v": s.minimum_ratio, "label": "Minimum", "color": "#b8432f"}], False),
+        ("defaults", "Defaults each quarter", "pct2", "Share of all loans expected to fall 90+ days behind in the "
+         "quarter.", [], True),
+    ]
+    panels += [{"key": k, "kind": "out", "label": lbl, "tip": tip, "fmt": f, "hlines": hl, "zero": z,
+                "mine": mine_out[k], **{r: ref_out[r][k] for r in REFS}} for k, lbl, f, tip, hl, z in out_meta]
+    curve_editor(data={
+        "token": token, "applied": st.session_state.applied, "quarters": quarters,
+        "ticks": ["Today"] + [quarters[q][:4] for q in range(1, HORIZON + 1)], "panels": panels,
+        "labels": {
+            "scenario": "Scenario", "outcome": "Outcome", "mine": "Yours",
+            "scenario_tip": "Pick a preset above, then drag any curve to reshape it. Nearby quarters bend with it; "
+                            "hold Shift to move one quarter. Let go and the engine reruns.",
+            "outcome_tip": "The loan book's response to the scenario, rerun every time a curve is let go.",
+            "best_tip": BEST.description, "base_tip": PRESETS["BASE"].description,
+            "worst_tip": PRESETS["SEVERE"].description, "mine_tip": f"The scenario on screen: {SHORT[st.session_state.preset]}"
+            + (", reshaped by hand." if scen.scenario_id == "CUSTOM" else ".") + " The shaded band runs from Best to Worst.",
+        }}, key="curves", default=None)
 
 # ----------------------------------------------------------------------------
-# 3. Drivers: why it moved, and where it concentrates
+# 3. Breaking point: a reverse stress test on the scenario on screen
 # ----------------------------------------------------------------------------
-with tab_why:
-    c = st.columns([1, 1.3], gap="large")
-    with c[0]:
-        title(f"Why losses changed: {cmp_label} → {scen_label}",
-              "The change in 3-year loss split into more defaults (PD), bigger balances at default (EAD) and worse "
-              "recoveries (LGD). Shapley split: averaged over every order of switching the factors, so the parts "
-              "add up exactly.")
-        at = el.attribution(cmp_res, res)
-        names = {"PD effect": "More defaults", "EAD effect": "Bigger balances", "LGD effect": "Lower recoveries"}
-        eff = at.loc[list(names)].reset_index(names="factor")
-        eff["factor"] = eff.factor.map(names)
-        fig = go.Figure(go.Bar(x=eff["$m"], y=eff.factor, orientation="h", marker_color=th.ACCENT,
-                               text=[f"${v:,.0f}m" for v in eff["$m"]], textposition="outside", cliponaxis=False,
-                               hovertemplate="%{y}: $%{x:,.1f}m<extra></extra>"))
-        th.layout(fig, 220, yaxis_autorange="reversed")
-        fig.update_layout(hovermode="closest", xaxis=dict(showticklabels=False, showgrid=False))
-        st.plotly_chart(fig, width="stretch", config={"displayModeBar": False})
-        h = el.headline({"s": res, "c": cmp_res})
-        st.markdown(f"<span class='eyebrow' style='color:#8a8a8a'>3-year loss</span><br>"
-                    f"<span style='font:700 30px Inter'>${h.loc['s', 'el_net_$m']:,.0f}m</span> "
-                    f"<span style='color:#8a8a8a'>vs ${h.loc['c', 'el_net_$m']:,.0f}m</span>", unsafe_allow_html=True)
-    with c[1]:
-        segs = {"Loan-to-value": "lvr_band_today", "Suburb": "suburb_maturity", "First home buyer": "first_home_buyer",
-                "Owner or investor": "loan_purpose", "Region": "region_name"}
-        title("Where the loss concentrates", "Share of the loss over share of the lending. Above 1: the group loses "
-              "more than its size.")
-        pick = st.segmented_control("Segment", list(segs), default="Loan-to-value", label_visibility="collapsed") \
-            or "Loan-to-value"
-        t = el.by_segment(res, segs[pick], setup.book, setup.areas).reset_index()
-        t[segs[pick]] = t[segs[pick]].map(lambda v: {0: "No", 1: "Yes"}.get(v, v) if not isinstance(v, str) else v)
-        t["label"] = t[segs[pick]].astype(str)
-        fig = go.Figure(go.Bar(x=t.label, y=t.concentration,
-                               marker_color=[th.ACCENT if v > 1 else "#cbb5db" for v in t.concentration],
-                               customdata=t[["el_share", "balance_share", "loss_rate_net"]],
-                               hovertemplate="%{x}<br>%{customdata[0]:.0%} of loss, %{customdata[1]:.0%} of lending"
-                                             "<br>loss rate %{customdata[2]:.2%}<extra></extra>"))
-        fig.add_hline(y=1, line=dict(color=th.MUTED, dash="dot", width=1))
-        th.layout(fig, 280)
-        fig.update_layout(hovermode="closest", xaxis_type="category")
-        st.plotly_chart(fig, width="stretch", config={"displayModeBar": False})
-        with st.expander("Data"):
-            st.dataframe(t.drop(columns="label"), width="stretch")
-
-# ----------------------------------------------------------------------------
-# 4. Challenge
-# ----------------------------------------------------------------------------
-with tab_challenge:
-    tests = [("macro", "Which shock drives it?", "SEVERE's paths switched on one at a time on top of BASE (~15s)."),
-             ("assumptions", "Which assumption matters?", "Each model assumption flexed in turn, SEVERE rerun (~1 min)."),
-             ("reverse", "How bad before capital breaks?", "Reverse stress test: scale BASE→SEVERE until the capital "
-              "ratio hits the buffer and the minimum (~30s)."),
-             ("grid", "Breach frontier", "Capital ratio low point across unemployment peaks and price falls (~1 min).")]
-    c = st.columns(4)
-    for col, (k_, lbl, tip) in zip(c, tests):
-        if col.button(lbl, help=tip + " Uses presets and default capital settings.", width="stretch"):
-            st.session_state[f"ch_{k_}"] = True
-
-    if st.session_state.get("ch_macro"):
-        title("One shock at a time", "If 'All together' loses far more than the sum of single shocks, the shocks "
-              "compound: a borrower who loses their job and is in negative equity cannot sell to get out.")
-        m = get_challenge(DB, "macro")
-        st.dataframe(m[["loss_rate_net", "el_net_$m", "loss_vs_base_$m", "cet1_trough"]].astype(float).style.format(
-            {"loss_rate_net": "{:.2%}", "el_net_$m": "{:,.0f}", "loss_vs_base_$m": "{:,.0f}", "cet1_trough": "{:.2%}"}),
-            width="stretch")
-    if st.session_state.get("ch_assumptions"):
-        title("One assumption at a time", "SEVERE rerun with each assumption flexed, sorted by its effect on the "
-              "capital ratio low point. Hover a bar for why it matters.")
-        t = get_challenge(DB, "assumptions")
-        tt = t.iloc[1:].reset_index(names="assumption")
-        fig = px.bar(tt, x="cet1_trough_change", y="assumption", orientation="h",
-                     color_discrete_sequence=[th.ACCENT], hover_data=["why"])
-        th.layout(fig, 380, yaxis_autorange="reversed", xaxis_tickformat="+.1%")
-        fig.update_layout(hovermode="closest", xaxis_title=None, yaxis_title=None)
-        st.plotly_chart(fig, width="stretch", config={"displayModeBar": False})
-    if st.session_state.get("ch_reverse"):
-        title("How severe before capital breaks?", "Severity 1 = SEVERE; 0.5 = halfway between BASE and SEVERE "
-              "on every path. The rows give the macro story at the breaking point.")
-        st.dataframe(get_challenge(DB, "reverse"), width="stretch")
-    if st.session_state.get("ch_grid"):
-        title("Breach frontier", f"Capital ratio low point by unemployment peak and house-price fall, other paths as "
-              f"SEVERE. Red is below the {s0.buffer_floor_ratio:.2%} buffer line. The frontier bends: price falls "
-              "hurt far more once unemployment is high.")
-        g = get_challenge(DB, "grid")
-        fig = go.Figure(go.Heatmap(
-            z=g.values, x=[f"{c_:.0%}" for c_ in g.columns], y=[f"{i:g}%" for i in g.index],
-            text=[[f"{v:.1%}" for v in row] for row in g.values], texttemplate="%{text}",
-            colorscale=[[0, "#d9826f"], [0.5, "#efe9df"], [1, th.ACCENT]], zmid=s0.buffer_floor_ratio,
-            colorbar=dict(tickformat=".0%", title="CET1", outlinewidth=0)))
-        th.layout(fig, 380)
-        fig.update_layout(hovermode="closest", xaxis_title="House prices", yaxis_title="Unemployment peak",
-                          margin=dict(r=10))
+with tab_break:
+    target = scen if scen.scenario_id != "BASE" else PRESETS["SEVERE"]
+    tlabel = SHORT.get(target.scenario_id, target.name)
+    run_key = f"brk:{sj(target)}:{cap_json}"
+    c = st.columns([5, 1.2], vertical_alignment="center")
+    c[0].markdown(f"##### How much worse than {tlabel} before capital breaks?",
+                  help="A reverse stress test starts from the bad outcome and asks what it takes to get there. Every "
+                       f"path is scaled from Baseline (0×) to {tlabel} (1×) and beyond (2× = twice as far from "
+                       "Baseline), the engine reruns at each step, and the lowest capital ratio over five years is "
+                       "plotted. Where the line crosses the buffer or the minimum is the breaking point.")
+    if c[1].button("Run (~1 min)", width="stretch", help="Nine full engine runs over five years."):
+        st.session_state[run_key] = True
+    if st.session_state.get(run_key):
+        b = get_breaking(DB, sj(target), cap_json)
+        fig = go.Figure()
+        fig.add_scatter(x=b.severity, y=b.cet1_trough, mode="lines+markers", line=dict(color=th.ACCENT, width=2.6, shape="spline"),
+                        marker=dict(size=7, color=th.ACCENT, line=dict(color="#fff", width=1.5)),
+                        customdata=b[["unemployment", "prices", "cash_rate", "loss_rate"]],
+                        hovertemplate="<b>%{x:.2f}×</b><br>Capital low point %{y:.1%}<br>Unemployment peak "
+                                      "%{customdata[0]:.1f}%<br>Prices %{customdata[1]:+.0%}<br>Cash rate peak "
+                                      "%{customdata[2]:.2f}%<br>Loss %{customdata[3]:.2%}<extra></extra>")
+        for val, lbl, colour in [(s.buffer_floor_ratio, "Buffer", th.AMBER), (s.minimum_ratio, "Minimum", th.RED)]:
+            fig.add_hline(y=val, line=dict(color=colour, width=1, dash="dot"))
+            xs, ys = b.severity.to_numpy(), b.cet1_trough.to_numpy()
+            below = np.nonzero(ys <= val)[0]
+            if len(below) and below[0] > 0:  # first crossing, straight-line between the two runs around it
+                i = below[0]
+                k = xs[i - 1] + (ys[i - 1] - val) / (ys[i - 1] - ys[i]) * (xs[i] - xs[i - 1])
+                fig.add_scatter(x=[k], y=[val], mode="markers", marker=dict(size=11, color=colour, symbol="circle-open",
+                                line=dict(width=2.5)), hovertemplate=f"{lbl} breaks at {k:.2f}×<extra></extra>")
+                fig.add_annotation(x=k, y=val, text=f"<b>{lbl}</b> {k:.2f}×", showarrow=False, yshift=14,
+                                   font=dict(color=colour, size=12))
+            elif len(below):
+                fig.add_annotation(x=0, y=val, text=f"<b>{lbl}</b> already broken", showarrow=False, yshift=14,
+                                   xanchor="left", font=dict(color=colour, size=12))
+            else:
+                fig.add_annotation(x=xs[-1], y=val, text=f"<b>{lbl}</b> holds to 2×", showarrow=False, yshift=14,
+                                   xanchor="right", font=dict(color=colour, size=12))
+        th.layout(fig, 420, ".1%")
+        fig.update_layout(hovermode="closest", margin=dict(l=6, r=20, t=8, b=6))
+        fig.update_xaxes(tickvals=[0, 0.5, 1, 1.5, 2], ticktext=["Baseline", "0.5×", tlabel, "1.5×", "2×"])
         st.plotly_chart(fig, width="stretch", config={"displayModeBar": False})

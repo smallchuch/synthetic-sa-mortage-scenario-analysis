@@ -102,7 +102,7 @@
 // Animated SA2 map: a Streamlit component that stays mounted across reruns.
 // New scenario data arrives by postMessage and every colour, number and line
 // blends from what is on screen to the new values: no reloads, no jumps.
-const QMS = 700;                            // ms per quarter while playing
+const QMS = 480;                            // ms per quarter while playing
 const BLEND = 650;                          // ms to blend to a new scenario
 const PAL = ['#efe9df','#e3d8ea','#cbb5db','#ab8bc8','#8a67b0','#65468e','#3f2763'].map(h => [1,3,5].map(i => parseInt(h.substr(i,2),16)));
 const NULLC = [232,228,220];
