@@ -51,6 +51,13 @@ CSS = """
 """
 
 
+def quarter_label(period: str) -> str:
+    """'2028Q1' -> 'Mar 2028': the quarter named by the month it ends in, as the ABS and RBA
+    write it. Avoids 'Q1', which in Australia can mean Jul-Sep (the first quarter of the
+    financial year)."""
+    return f"{('Mar', 'Jun', 'Sep', 'Dec')[int(period[5]) - 1]} {period[:4]}"
+
+
 def layout(fig: go.Figure, height: int = 250, fmt: str | None = None, **kw) -> go.Figure:
     """House chart style: no box, light grid, no legend (lines are labelled at their ends)."""
     fig.update_layout(

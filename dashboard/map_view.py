@@ -20,14 +20,14 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 BOX = 1000.0  # every view is projected into a 1000 x 1000 SVG box
 
 # key -> (label, number format for the browser, tooltip, which way is good)
-# Colours diverge around a typical area under Baseline at the same quarter: white = normal,
-# purple = better than normal, red = worse. "high_bad" for losses, "high_good" for house prices.
+# Colours diverge around a typical area under Baseline at the same quarter: cream = normal,
+# green = better than normal, amber to red = worse. "high_bad" for losses, "high_good" for house prices.
 METRICS = {
     "loss_rate": ("Loss rate", "pct2", "Money lost so far, after mortgage insurance and sale of the home, "
                   "as a share of the area's lending today.", "high_bad"),
     "pl_m": ("P&L $", "pl", "What the area's loans have earned so far after credit losses, $ millions: the "
-             "margin before losses (the Profit setting in Capital) minus money lost. Purple = profit, red = loss, "
-             "white = break-even. The other measures here are credit loss only.", "high_good"),
+             "margin before losses (the Profit setting in Capital) minus money lost. Green = profit, red = loss, "
+             "cream = break-even. The other measures here are credit loss only.", "high_good"),
     "default_rate": ("Default rate", "pct1", "Share of the area's loans expected to have defaulted "
                      "(90+ days behind) by this quarter.", "high_bad"),
     "lgd": ("Loss per default", "pct1", "LGD: the share of a defaulted loan's balance that is lost after the "
@@ -166,14 +166,14 @@ def frames(res, paths: pd.DataFrame, setup, name: str, profit_rate: float = 0.0)
             "loans": {str(k): int(n) for k, n in start.loans.items()}}
 
 
-ZERO_CENTRED = {"pl_m"}  # white = break-even, not "typical under Baseline"
+ZERO_CENTRED = {"pl_m"}  # cream = break-even, not "typical under Baseline"
 
 
 def _scale(key: str, good_high: bool, baseline: dict, *frames: dict) -> dict:
     """Diverging colour scale for a metric.
 
-    neutral[q] = the median SA2 under Baseline at quarter q (white on the map). The red side
-    runs out to the 97th percentile of how far areas get on the bad side of that, and the purple
+    neutral[q] = the median SA2 under Baseline at quarter q (cream on the map). The red side
+    runs out to the 97th percentile of how far areas get on the bad side of that, and the green
     side to the 97th percentile on the good side, both over every scenario passed in (pass the
     most severe and the best preset so a colour means the same thing whichever scenario is on
     screen). Separate reaches per side, because losses can rise a long way but only fall to zero."""
@@ -199,18 +199,42 @@ def _scale(key: str, good_high: bool, baseline: dict, *frames: dict) -> dict:
             "floor": None if good_high or key in ("hpi", "unemp", "pl_m") else 0.0}
 
 
+def _relative(key: str, good_high: bool, frame: dict) -> dict:
+    """The "vs rest of SA" scale for one scenario: cream = the median SA2 in that same scenario at
+    each quarter, so the map shows where the stress concentrates rather than how big it is. The
+    reaches are the 97th percentile on each side, over every quarter of that scenario."""
+    v = np.array([[np.nan if x is None else x for x in s[key]] for s in frame["sa2"].values()], float)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        neutral = np.nanmedian(v, axis=0)
+    dev = ((-1.0 if good_high else 1.0) * (v - neutral)).ravel()
+    dev = dev[np.isfinite(dev)]
+    bad = float(np.percentile(dev[dev > 0], 97)) if (dev > 0).any() else 0.0
+    good = float(np.percentile(-dev[dev < 0], 97)) if (dev < 0).any() else 0.0
+    return {"neutral": [None if not np.isfinite(x) else round(float(x), 6) for x in neutral],
+            "bad": max(bad, 1e-6), "good": max(good, 1e-6), "good_high": good_high, "floor": None}
+
+
+def _with_relative(frame: dict) -> dict:
+    return {**frame, "rel": {k: _relative(k, r == "high_good", frame) for k, (_, _, _, r) in METRICS.items()}}
+
+
 def payload(geo: dict, scen: dict, cmp: dict, quarters: list[str], capital, baseline: dict, height: int = 720,
             references: tuple = ()) -> dict:
-    """Everything the component draws. `baseline` sets white (normal); `references` (the best and
-    the most severe preset) fix how far the purple and red reach, so a colour means the same
+    """Everything the component draws. `baseline` sets cream (normal); `references` (the best and
+    the most severe preset) fix how far the green and red reach, so a colour means the same
     thing whichever scenario is on screen."""
     refs = (scen, cmp, baseline) + tuple(references)
     return {
-        "geo": geo, "scen": scen, "cmp": cmp, "quarters": quarters,
+        "geo": geo, "scen": _with_relative(scen), "cmp": _with_relative(cmp), "quarters": quarters,
         "metrics": {k: {"label": l, "fmt": f, "tip": t, "scale": _scale(k, r == "high_good", baseline, *refs)}
                     for k, (l, f, t, r) in METRICS.items()},
-        "legend_tip": "White = a typical area under Baseline at this point. Purple = better than that, "
-                      "red = worse. The middle number moves with the timeline.",
+        "legend_tip": {"base": "Cream = a typical area under Baseline at this point. Green = better than that, "
+                               "amber to red = worse. The middle number moves with the timeline.",
+                      "area": "Cream = the typical area in this scenario at this point. Green = better than the "
+                              "rest of SA, amber to red = worse. Shows where the stress lands, not how big it is."},
+        "rel_tip": "vs Baseline: colours say how far each area is from normal times. vs rest of SA: colours say "
+                   "how each area compares with the others in the same scenario.",
         "totals": {k: {"label": l, "fmt": f, "tip": t} for k, (l, f, t) in TOTALS.items()},
         "factors": {k: {"label": l, "fmt": f, "tip": t} for k, (l, f, t) in FACTORS.items()},
         "buffer": capital.buffer_floor_ratio, "minimum": capital.minimum_ratio, "height": height,
@@ -224,7 +248,7 @@ def sheet_payload(map_data: dict, height: int = 720) -> dict:
                    key=lambda a: a["name"])
     return {
         "areas": areas, "scen": map_data["scen"], "cmp": map_data["cmp"], "quarters": map_data["quarters"],
-        "metrics": map_data["metrics"], "height": height,
+        "metrics": map_data["metrics"], "height": height, "rel_tip": map_data["rel_tip"],
         "sheet_tip": "Every SA2 by quarter, coloured as on the map. Click a quarter to sort by it, "
                      "click SA2 to sort by name. Pale names: under 30 loans.",
     }

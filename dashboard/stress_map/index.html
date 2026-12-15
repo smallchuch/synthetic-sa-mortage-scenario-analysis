@@ -9,7 +9,7 @@
     -webkit-font-smoothing:antialiased; overflow:hidden; user-select:none; }
   body { opacity:0; transition:opacity .35s ease; }
   body.ready { opacity:1; }
-  #app { position:relative; height:var(--h); display:grid; grid-template-rows:44px 1fr 74px; }
+  #app { position:relative; height:var(--h); display:grid; grid-template-rows:44px 1fr 96px; }
   .mono { font-family:"JetBrains Mono",ui-monospace,Consolas,monospace; font-size:11px; letter-spacing:.11em;
     text-transform:uppercase; color:var(--mut); }
   .big { font-family:Inter,"DM Sans",sans-serif; font-weight:700; letter-spacing:-.02em; font-variant-numeric:tabular-nums; }
@@ -19,14 +19,16 @@
   /* top bar */
   .top { display:flex; align-items:center; justify-content:space-between; gap:16px; }
   .seg { display:inline-flex; gap:2px; }
-  .seg button { font:500 13.5px "DM Sans",sans-serif; color:#7d7d7d; background:none; border:0; padding:6px 10px;
+  .seg button { font:500 13px "DM Sans",sans-serif; color:#7d7d7d; background:none; border:0; padding:6px 8px; white-space:nowrap;
     border-radius:999px; cursor:pointer; transition:background .2s, color .2s; }
   .seg button:hover { color:var(--ink); }
   .seg button.on { background:#ebe5f2; color:#4b3470; }
-  .tog { display:inline-flex; border:1px solid var(--line); border-radius:999px; padding:2px; margin-left:8px; background:#fbfaf7; }
+  .tog { display:inline-flex; border:1px solid var(--line); border-radius:999px; padding:2px; margin-left:6px; background:#fbfaf7; }
   .tog button { font:500 12.5px "DM Sans",sans-serif; color:#7d7d7d; background:none; border:0; padding:4px 11px;
     border-radius:999px; cursor:pointer; transition:background .2s, color .2s; }
   .tog button.on { background:var(--ink); color:#fff; }
+  .tog.small { margin:8px 0 0; }
+  .tog.small button { font-size:11.5px; padding:3px 9px; }
   /* middle */
   .main { display:grid; grid-template-columns:200px 1fr 210px; min-height:0; }
   .side { display:flex; flex-direction:column; justify-content:center; gap:26px; }
@@ -36,7 +38,7 @@
   .tot.hero .val { font-size:34px; }
   .tot .vs { font-size:12px; color:var(--mut); font-variant-numeric:tabular-nums; }
   .tot .val.bad { color:var(--red); }
-  .tot .val.good { color:var(--acc); }
+  .tot .val.good { color:#3d7d60; }
   .maps { position:relative; display:flex; gap:10px; min-height:0; transition:opacity .25s ease; }
   .mapwrap { position:relative; flex:1; min-width:0; display:flex; flex-direction:column; }
   .mapwrap .hd { position:absolute; left:6px; top:4px; z-index:2; pointer-events:none; }
@@ -85,14 +87,14 @@
 </style></head>
 <body>
 <div id="app">
-  <div class="top"><div class="seg" id="metrics"></div><div><span class="tog" id="split"></span><span class="tog" id="view"></span></div></div>
+  <div class="top"><div class="seg" id="metrics"></div><div style="white-space:nowrap"><span class="tog" id="split"></span><span class="tog" id="view"></span></div></div>
   <div class="main">
     <div class="side" id="factors"></div>
     <div class="maps" id="maps"></div>
     <div class="side right" id="totals"></div>
   </div>
   <div class="bottom">
-    <div class="legend"><div class="mono" id="lgTitle"></div><div class="bar" id="lgBar"></div><div class="ends"><span id="lgLo"></span><span id="lgMid"></span><span id="lgHi"></span></div></div>
+    <div class="legend"><div class="mono" id="lgTitle"></div><div class="bar" id="lgBar"></div><div class="ends"><span id="lgLo"></span><span id="lgMid"></span><span id="lgHi"></span></div><span class="tog small" id="rel"></span></div>
     <div class="player">
       <button class="play" id="play" aria-label="Play"></button>
       <div class="track" id="track"><div class="rail"></div><div class="fill" id="fill"></div><div class="bubble" id="bubble"></div><div class="thumb" id="thumb"></div></div>
@@ -107,10 +109,11 @@
 // blends from what is on screen to the new values: no reloads, no jumps.
 const QMS = 480;                            // ms per quarter while playing
 const BLEND = 650;                          // ms to blend to a new scenario
-// Diverging colours: white = a typical area under Baseline at the same quarter, purple = better, red = worse.
 const hex = h => [1,3,5].map(i => parseInt(h.substr(i,2),16));
-const GOOD = ['#fdfcfa','#e6dcef','#c4acd9','#9a7bbf','#7a5c9e','#553a7d'].map(hex);
-const BAD = ['#fdfcfa','#f5d9cf','#e9ab97','#d4735a','#b8432f','#8c2a1b'].map(hex);
+// Red-amber-green: cream = normal, green (leaning blue, so red-green colour-blind eyes still see a
+// light/dark difference) = better, amber then deep red = worse.
+const GOOD = ['#faf6e6','#dcebd3','#b0d5ae','#7cb68b','#4b9270','#276b55'].map(hex);
+const BAD = ['#faf6e6','#f8e3a3','#f1b866','#e07b45','#c4472f','#8f1f1a'].map(hex);
 const NULLC = [232,228,220];
 const SVGNS = 'http://www.w3.org/2000/svg';
 const PLAY = '<svg width="14" height="16"><path d="M2 1 L13 8 L2 15Z" fill="#fff"/></svg>';
@@ -123,7 +126,7 @@ send('streamlit:componentReady', { apiVersion: 1 });
 
 // ---------- state ----------
 let D = null, N = 12;
-let S = { t: 0, metric: 'loss_rate', split: false, view: 'adl' };
+let S = { t: 0, metric: 'loss_rate', split: false, view: 'adl', rel: 'base' };
 let firstVisit = true;
 try { const s = JSON.parse(localStorage.getItem('sa_stress_map') || 'null'); if (s) { S = Object.assign(S, s); firstVisit = false; } } catch (e) {}
 const save = () => { try { localStorage.setItem('sa_stress_map', JSON.stringify(S)); } catch (e) {} };
@@ -151,14 +154,17 @@ const lerp = (a, b, k) => (a === null || a === undefined) ? b : (b === null || b
 const mix = (a, b, k) => a.map((c, j) => c + (b[j] - c) * k);
 const rgb = c => `rgb(${c[0] | 0},${c[1] | 0},${c[2] | 0})`;
 const ramp = (pal, x) => { x = Math.min(Math.max(x, 0), 1) * (pal.length - 1); const i = Math.min(Math.floor(x), pal.length - 2), k = x - i; return pal[i].map((c, j) => c + (pal[i + 1][j] - c) * k); };
-function colour(metric, v, t) {
-  const sc = D.metrics[metric].scale, mid = at(sc.neutral, t);
+// rel 'base': cream = a typical area under Baseline (same scale for every scenario).
+// rel 'area': cream = the typical area in this scenario (frame.rel), so colours show where it lands.
+const scaleOf = (metric, frame) => S.rel === 'area' && frame && frame.rel ? frame.rel[metric] : D.metrics[metric].scale;
+function colour(metric, v, t, frame) {
+  const sc = scaleOf(metric, frame), mid = at(sc.neutral, t);
   if (v === null || v === undefined || mid === null || mid === undefined) return NULLC;
   const worse = (sc.good_high ? -1 : 1) * (v - mid);
   return worse >= 0 ? ramp(BAD, worse / sc.bad) : ramp(GOOD, -worse / sc.good);
 }
-function legendAt(t) {                      // value at each end of the bar and the white middle, for quarter t
-  const sc = D.metrics[S.metric].scale, mid = at(sc.neutral, t);
+function legendAt(t) {                      // value at each end of the bar and the cream middle, for quarter t
+  const sc = scaleOf(S.metric, D.scen), mid = at(sc.neutral, t);
   if (mid === null || mid === undefined) return null;
   let lo = mid - (sc.good_high ? sc.bad : sc.good), hi = mid + (sc.good_high ? sc.good : sc.bad);
   if (sc.floor !== null && sc.floor !== undefined) lo = Math.max(lo, sc.floor);
@@ -178,6 +184,8 @@ function buildTop() {
   });
   toggle('split', [[false, 'Single'], [true, 'Side by side']], 'split', () => fadeMaps(buildMaps));
   toggle('view', [['adl', 'Adelaide'], ['sa', 'All SA']], 'view', () => { syncViews(); dirty = true; });
+  toggle('rel', [['base', 'vs Baseline'], ['area', 'vs rest of SA']], 'rel', () => { snapshot(); blendAt = performance.now(); dirty = true; });
+  document.getElementById('rel').dataset.tip = D.rel_tip;
 }
 function toggle(id, opts, key, onChange) {
   const box = document.getElementById(id);
@@ -187,18 +195,19 @@ function syncTop() {
   mBox.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.k === S.metric));
   document.querySelectorAll('#split button').forEach(b => b.classList.toggle('on', b.dataset.v === String(S.split)));
   document.querySelectorAll('#view button').forEach(b => b.classList.toggle('on', b.dataset.v === S.view));
+  document.querySelectorAll('#rel button').forEach(b => b.classList.toggle('on', b.dataset.v === S.rel));
   const m = D.metrics[S.metric];
-  document.getElementById('lgTitle').innerHTML = m.label + info(m.tip + ' ' + D.legend_tip);
+  document.getElementById('lgTitle').innerHTML = m.label + info(m.tip + ' ' + D.legend_tip[S.rel]);
   legendKey = null; drawLegend(S.t);
 }
 let legendKey = null;
 function drawLegend(t) {
-  const m = D.metrics[S.metric], ends = legendAt(t), key = S.metric + ':' + (ends ? ends.map(v => fmt(m.fmt, v)).join('|') : '-');
+  const m = D.metrics[S.metric], ends = legendAt(t), key = S.metric + ':' + S.rel + ':' + (ends ? ends.map(v => fmt(m.fmt, v)).join('|') : '-');
   if (key === legendKey) return; legendKey = key;
   const bar = document.getElementById('lgBar');
   if (!ends) { bar.style.background = rgb(NULLC); ['lgLo', 'lgMid', 'lgHi'].forEach(id => document.getElementById(id).textContent = '–'); return; }
   const [lo, mid, hi] = ends, stops = [];
-  for (let i = 0; i <= 12; i++) { const v = lo + (hi - lo) * i / 12; stops.push(rgb(colour(S.metric, v, t))); }
+  for (let i = 0; i <= 12; i++) { const v = lo + (hi - lo) * i / 12; stops.push(rgb(colour(S.metric, v, t, D.scen))); }
   bar.style.background = `linear-gradient(90deg, ${stops.join(',')})`;
   document.getElementById('lgLo').textContent = fmt(m.fmt, lo);
   document.getElementById('lgMid').textContent = fmt(m.fmt, mid);
@@ -313,8 +322,8 @@ function areaTip(s, t) {
   const qi = Math.round(t), n = D.scen.loans[s.code] || 0;
   let h = `<b>${s.name}</b><div class="sub">${s.sa4} · ${n} loans · ${qi === 0 ? 'Today' : D.quarters[qi]}</div>`;
   h += `<table><tr><td></td><th>${D.scen.name.toUpperCase()}</th><th>${D.cmp.name.toUpperCase()}</th></tr>`;
-  const cell = (k, v) => `<td>${fmt(D.metrics[k].fmt, v)}<i class="sw" style="background:${rgb(colour(k, v, t))}"></i></td>`;
-  rows.forEach(k => { h += `<tr class="${k === S.metric ? 'cur' : ''}"><td>${D.metrics[k].label}</td>${cell(k, at(a[k], t))}${cell(k, at(b[k], t))}</tr>`; });
+  const cell = (k, v, fr) => `<td>${fmt(D.metrics[k].fmt, v)}<i class="sw" style="background:${rgb(colour(k, v, t, fr))}"></i></td>`;
+  rows.forEach(k => { h += `<tr class="${k === S.metric ? 'cur' : ''}"><td>${D.metrics[k].label}</td>${cell(k, at(a[k], t), D.scen)}${cell(k, at(b[k], t), D.cmp)}</tr>`; });
   h += '</table>';
   if (n < 30) h += '<div class="sub" style="margin-top:5px">Few loans here: read with care</div>';
   return h;
@@ -330,8 +339,8 @@ function render(now) {
     ['adl', 'sa'].forEach(v => {
       mp.paths[v].forEach(p => {
         const d = sc.sa2[p.code]; if (!d) return;
-        let c = colour(S.metric, at(d[S.metric], t), t);
-        if (sw < 1) c = mix(colour(prevMetric, at(d[prevMetric], t), t), c, k);
+        let c = colour(S.metric, at(d[S.metric], t), t, sc);
+        if (sw < 1) c = mix(colour(prevMetric, at(d[prevMetric], t), t, sc), c, k);
         if (bk < 1 && p.from) c = mix(p.from, c, bk);
         p.c = c; p.el.style.fill = rgb(c);
         p.el.style.fillOpacity = (sc.loans[p.code] || 0) < 30 ? .55 : 1;
@@ -375,6 +384,10 @@ function loop(now) {
 }
 
 // ---------- data in ----------
+function snapshot() {   // what is on screen now, so the next change blends from it
+  maps.forEach(mp => { ['adl', 'sa'].forEach(v => mp.paths[v].forEach(p => p.from = p.c)); mp.bigFrom = mp.bigV; });
+  facEls.concat(totEls).forEach(o => o.fromArr = o.cur ? o.cur.slice() : null);
+}
 let started = false;
 function onData(nd) {
   if (!started) {
@@ -389,8 +402,7 @@ function onData(nd) {
     return;
   }
   // a rerun: remember what is on screen, swap the data, blend over BLEND ms
-  maps.forEach(mp => { ['adl', 'sa'].forEach(v => mp.paths[v].forEach(p => p.from = p.c)); mp.bigFrom = mp.bigV; });
-  facEls.concat(totEls).forEach(o => o.fromArr = o.cur ? o.cur.slice() : null);
+  snapshot();
   const sameQuarters = JSON.stringify(nd.quarters) === JSON.stringify(D.quarters);
   D = nd; N = D.quarters.length - 1;
   if (!sameQuarters) buildTicks();
