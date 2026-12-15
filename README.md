@@ -24,6 +24,10 @@ stress_engine/       The stress test itself, built stage by stage (PD, LGD, EAD,
   scenario_presets.json      anchors and the 7 preset scenarios
   pd_model.py                Stage 2: quarterly PD per loan along a scenario (placeholder, swappable)
   pd_config.json             PD coefficients, each with a "why" note
+  lgd_ead.py                 Stage 3: EAD and LGD per loan per quarter (placeholders, swappable)
+  lgd_ead_config.json        EAD and LGD settings, each with a "why" note
+  expected_loss.py           Stage 4: EL = PD x EAD x LGD, concentration, attribution, capital view
+  el_capital_config.json     capital settings (APRA IRB formula, CET1 start and buffers), each with a "why" note
 docs/
   validation_report.md       output of validate.py for the default seed
   learning/                  pointer to the staged learning guide
@@ -79,6 +83,12 @@ python mapping/choropleth.py --db output/sa_mortgages.sqlite
 
 # 5. Quarterly PD per loan for every scenario (placeholder model) -> output/pd/
 python stress_engine/pd_model.py --out output/pd
+
+# 6. EAD and LGD per loan-quarter (placeholder models) -> output/lgd_ead/
+python stress_engine/lgd_ead.py --out output/lgd_ead
+
+# 7. Expected loss, where it sits, why it moved, and the CET1 ratio path -> output/el/
+python stress_engine/expected_loss.py --out output/el
 
 # Tests
 python -m pytest -q tests
