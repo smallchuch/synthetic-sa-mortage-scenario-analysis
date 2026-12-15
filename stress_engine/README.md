@@ -225,15 +225,20 @@ stay as they were. Three tabs:
 
 * **Map**: the SA2 choropleth plays quarter by quarter with the macro paths and
   portfolio totals beside it, led by profit after losses (component:
-  `dashboard/stress_map`). Colours diverge: **white = a typical SA2 under
-  Baseline at the same quarter**, purple = better than that, red = worse, for
-  every metric (higher loss is red, higher house prices are purple). The red and
-  purple reaches are fixed over Best and Worst, so a colour means the same thing
-  whichever scenario is on screen (`map_view._scale`). **P&L $** is the one
+  `dashboard/stress_map`). Colours are red-amber-green (the green leans blue so
+  red-green colour-blind readers still see a light/dark difference). A toggle by
+  the legend sets what cream means. **vs Baseline** (default): cream = a typical
+  SA2 under Baseline at the same quarter, green = better, amber to red = worse;
+  the reaches are fixed over Best and Worst, so a colour means the same thing
+  whichever scenario is on screen (`map_view._scale`). **vs rest of SA**: cream =
+  the typical SA2 in the same scenario, so the map shows where the stress lands
+  rather than how big it is (`map_view._relative`). Quarters read "Mar 2028"
+  (`theme.quarter_label`), not "2028Q1", which in Australia could be read as a
+  financial-year quarter. **P&L $** is the one
   measure that is not credit loss alone: each area's income (the profit rate on
   its performing balance, the engine's own capital-path rule) minus its loss, so
   the areas add up to the book's profit after losses. It is centred on
-  break-even (white) and reads "profit" or "loss"; set Profit to 0 in Capital
+  break-even (cream) and reads "profit" or "loss"; set Profit to 0 in Capital
   to see losses only.
 * **Controls**: the scenario set-up (component: `dashboard/curve_editor`). Four
   scenario pills: **Best** and **Worst** (= SEVERE) are the tails, **Baseline**
@@ -256,7 +261,7 @@ stay as they were. Three tabs:
 * **Sheet**: the map's numbers as a scrollable heatmap table (component:
   `dashboard/sheet_view`): every SA2 by every quarter for any map measure, the
   scenario on screen or the comparison, coloured exactly as the map colours it.
-  Click a quarter to sort by it. The reverse stress test (`challenge.py`) stays
+  Click a quarter to sort by it. It has the same vs Baseline / vs rest of SA toggle. The reverse stress test (`challenge.py`) stays
   on the command line.
 
 There are no confidence bands: Best, Baseline and Worst are fixed stories, and a

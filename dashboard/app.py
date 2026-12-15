@@ -211,7 +211,8 @@ for w in sc.check(paths):
 # ----------------------------------------------------------------------------
 # 1. Map (the main view)
 # ----------------------------------------------------------------------------
-quarters = ["Today"] + list(paths.sort_values("quarter").period)
+periods = list(paths.sort_values("quarter").period)   # engine format, e.g. 2028Q1
+quarters = ["Today"] + [th.quarter_label(p_) for p_ in periods]   # for people: "Mar 2028"
 map_data = map_view.payload(get_shapes(DB), get_frames(DB, scen_json, cap_json, scen_label),
                             get_frames(DB, cmp_json, cap_json, cmp_label), quarters, s,
                             baseline=get_frames(DB, sj(PRESETS["BASE"]), cap_json, "Baseline"),
@@ -267,7 +268,7 @@ with tab_time:
                 "mine": mine_out[k], **{r: ref_out[r][k] for r in REFS}} for k, lbl, f, tip, hl, z in out_meta]
     curve_editor(data={
         "token": token, "applied": st.session_state.applied, "quarters": quarters,
-        "ticks": ["Today"] + [quarters[q][:4] for q in range(1, HORIZON + 1)], "panels": panels,
+        "ticks": ["Today"] + [periods[q - 1][:4] for q in range(1, HORIZON + 1)], "panels": panels,
         "labels": {
             "scenario": "Scenario", "outcome": "Outcome", "mine": "Yours",
             "scenario_tip": "Pick a scenario above, then drag a handle (one per year) up, down, left or right. "

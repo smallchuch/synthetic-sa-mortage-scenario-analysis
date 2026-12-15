@@ -117,3 +117,13 @@ def test_five_year_horizon_runs_through_engine_and_map(run):
     assert len(fr["totals"]["loss_rate"]) == 21 and len(fr["factors"]["cash_rate"]) == 21
     some = next(iter(fr["sa2"].values()))
     assert len(some["loss_rate"]) == 21
+
+
+def test_vs_rest_of_sa_scale_centres_on_the_scenario(run):
+    """'vs rest of SA': cream = the median SA2 in the same scenario at each quarter."""
+    _, _, fr = run
+    rel = map_view._relative("loss_rate", False, fr)
+    vals = np.array([d["loss_rate"] for d in fr["sa2"].values()], float)
+    assert np.allclose(rel["neutral"], np.median(vals, axis=0), atol=1e-6)
+    assert rel["bad"] > 0 and rel["good"] > 0 and not rel["good_high"]
+    assert set(map_view._with_relative(fr)["rel"]) == set(map_view.METRICS)

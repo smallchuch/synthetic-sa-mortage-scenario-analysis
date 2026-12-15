@@ -56,7 +56,7 @@
 </style></head>
 <body>
 <div id="app">
-  <div class="top"><div class="seg" id="metrics"></div><span class="tog" id="which"></span></div>
+  <div class="top"><div class="seg" id="metrics"></div><div style="white-space:nowrap"><span class="tog" id="rel"></span> <span class="tog" id="which"></span></div></div>
   <div class="wrap" id="wrap"><table><thead id="head"></thead><tbody id="body"></tbody></table></div>
 </div>
 <div id="tip"></div>
@@ -65,15 +65,17 @@
 // as the map colours it. A Streamlit component that stays mounted: switching the measure or
 // the scenario recolours the cells in place (CSS transitions), it never rebuilds the page.
 const hex = h => [1, 3, 5].map(i => parseInt(h.substr(i, 2), 16));
-const GOOD = ['#fdfcfa', '#e6dcef', '#c4acd9', '#9a7bbf', '#7a5c9e', '#553a7d'].map(hex);
-const BAD = ['#fdfcfa', '#f5d9cf', '#e9ab97', '#d4735a', '#b8432f', '#8c2a1b'].map(hex);
+// Red-amber-green: cream = normal, green (leaning blue, so red-green colour-blind eyes still see a
+// light/dark difference) = better, amber then deep red = worse.
+const GOOD = ['#faf6e6', '#dcebd3', '#b0d5ae', '#7cb68b', '#4b9270', '#276b55'].map(hex);
+const BAD = ['#faf6e6', '#f8e3a3', '#f1b866', '#e07b45', '#c4472f', '#8f1f1a'].map(hex);
 const NULLC = [232, 228, 220];
 const send = (type, data = {}) => window.parent.postMessage(Object.assign({ isStreamlitMessage: true, type }, data), '*');
 window.addEventListener('message', e => { if (e.data && e.data.type === 'streamlit:render') onData(e.data.args.data); });
 send('streamlit:componentReady', { apiVersion: 1 });
 
 let D = null, N = 20, cells = [], rows = [];
-let S = { metric: 'loss_rate', which: 'scen', sort: null, asc: false };
+let S = { metric: 'loss_rate', which: 'scen', sort: null, asc: false, rel: 'base' };
 try { const s = JSON.parse(localStorage.getItem('sa_stress_sheet') || 'null'); if (s) S = Object.assign(S, s); } catch (e) {}
 const save = () => { try { localStorage.setItem('sa_stress_sheet', JSON.stringify(S)); } catch (e) {} };
 
@@ -92,8 +94,8 @@ const ok = v => v !== null && v !== undefined && !Number.isNaN(v);
 const fmt = (f, v) => ok(v) ? F[f](v) : '–';
 const cfmt = (f, v) => ok(v) ? C[f](v) : '';
 const ramp = (pal, x) => { x = Math.min(Math.max(x, 0), 1) * (pal.length - 1); const i = Math.min(Math.floor(x), pal.length - 2), k = x - i; return pal[i].map((c, j) => c + (pal[i + 1][j] - c) * k); };
-function colour(metric, v, q) {   // the map's colour rule
-  const sc = D.metrics[metric].scale, mid = sc.neutral[q];
+function colour(metric, v, q) {   // the map's colour rule ('area' = vs the rest of SA in this scenario)
+  const fr = data(), sc = S.rel === 'area' && fr.rel ? fr.rel[metric] : D.metrics[metric].scale, mid = sc.neutral[q];
   if (!ok(v) || !ok(mid)) return NULLC;
   const worse = (sc.good_high ? -1 : 1) * (v - mid);
   return worse >= 0 ? ramp(BAD, worse / sc.bad) : ramp(GOOD, -worse / sc.good);
@@ -111,6 +113,12 @@ function buildTop() {
     b.onclick = () => { if (S.metric === k) return; S.metric = k; save(); syncTop(); paint(); };
     m.appendChild(b);
   });
+  const rl = document.getElementById('rel'); rl.innerHTML = ''; rl.dataset.tip = D.rel_tip;
+  for (const [v, label] of [['base', 'vs Baseline'], ['area', 'vs rest of SA']]) {
+    const b = document.createElement('button'); b.textContent = label; b.dataset.v = v;
+    b.onclick = () => { if (S.rel === v) return; S.rel = v; save(); syncTop(); paint(); };
+    rl.appendChild(b);
+  }
   const w = document.getElementById('which'); w.innerHTML = '';
   for (const [v, label] of [['scen', D.scen.name], ['cmp', D.cmp.name]]) {
     const b = document.createElement('button'); b.textContent = label; b.dataset.v = v;
@@ -123,13 +131,15 @@ function syncTop() {
   const w = document.querySelectorAll('#which button');
   w[0].textContent = D.scen.name; w[1].textContent = D.cmp.name;
   w.forEach(b => b.classList.toggle('on', b.dataset.v === S.which));
+  document.querySelectorAll('#rel button').forEach(b => b.classList.toggle('on', b.dataset.v === S.rel));
 }
 
 // ---------- the table (built once; later only text, colour and row order change) ----------
 function build() {
   const head = document.getElementById('head'), body = document.getElementById('body');
   let h = `<tr><th class="name" data-q="name">SA2${info(D.sheet_tip)}</th>`;
-  D.quarters.forEach((q, i) => h += `<th data-q="${i}">${i === 0 ? 'Today' : q}</th>`);
+  // compact headers: "Mar ’28"
+  D.quarters.forEach((q, i) => h += `<th data-q="${i}">${i === 0 ? 'Today' : q.replace(/^(\w{3}) \d\d(\d\d)$/, '$1 ’$2')}</th>`);
   head.innerHTML = h + '</tr>';
   head.querySelectorAll('th').forEach(th => th.addEventListener('click', e => {
     if (e.target.classList.contains('i')) return;
