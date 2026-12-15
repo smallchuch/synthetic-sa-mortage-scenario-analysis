@@ -71,17 +71,24 @@ def to_keypoints(var: str, values, anchors: sc.Anchors) -> list[tuple[int, float
     return [(q + 1, round(float(x), 6)) for q, x in enumerate(model)]
 
 
-def reshape(base: sc.Scenario, drawn: Mapping[str, list] | None, anchors: sc.Anchors) -> sc.Scenario:
-    """The preset with every curve that was dragged away from it replaced by its drawn path.
-    Curves within half a drag step of the preset keep the preset's own spec, so an untouched
-    preset is returned as is (and hits the engine cache)."""
+# Screen values travel at 4 decimals (display_path rounds, the browser sends toFixed(4)), so a
+# curve that differs from the preset by less than this was not touched.
+SAME = 5e-5
+
+
+def reshape(base: sc.Scenario, drawn: Mapping[str, list] | None, anchors: sc.Anchors,
+            name: str = "Your scenario") -> sc.Scenario:
+    """The preset with every curve that was dragged or typed away from it replaced by its drawn
+    path. Curves that match the preset keep the preset's own spec, so an untouched preset is
+    returned as is (and hits the engine cache). Any change counts, however small: the Advanced
+    editor takes exact values."""
     if not drawn:
         return base
     preset = display_path(base, anchors)
     changes = {}
     for var, vals in drawn.items():
-        if var in CURVES and np.max(np.abs(np.asarray(vals, float) - preset[var][1:])) > CURVES[var][6] / 2:
+        if var in CURVES and np.max(np.abs(np.asarray(vals, float) - preset[var][1:])) > SAME:
             changes[var] = {"keypoints": to_keypoints(var, vals, anchors)}
     if not changes:
         return base
-    return sc.customise(base, scenario_id="CUSTOM", name="Your scenario", **changes)
+    return sc.customise(base, scenario_id="CUSTOM", name=name, **changes)
