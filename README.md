@@ -28,6 +28,9 @@ stress_engine/       The stress test itself, built stage by stage (PD, LGD, EAD,
   lgd_ead_config.json        EAD and LGD settings, each with a "why" note
   expected_loss.py           Stage 4: EL = PD x EAD x LGD, concentration, attribution, capital view
   el_capital_config.json     capital settings (APRA IRB formula, CET1 start and buffers), each with a "why" note
+  challenge.py               Stage 5: macro and assumption sensitivity, reverse stress test, breach frontier
+dashboard/
+  app.py                     Stage 5: the stress-testing dashboard (Streamlit, sliders -> portfolio over 12 quarters)
 docs/
   validation_report.md       output of validate.py for the default seed
   learning/                  pointer to the staged learning guide
@@ -89,6 +92,13 @@ python stress_engine/lgd_ead.py --out output/lgd_ead
 
 # 7. Expected loss, where it sits, why it moved, and the CET1 ratio path -> output/el/
 python stress_engine/expected_loss.py --out output/el
+
+# 8. Challenge the result: which shock and which assumption matter, how severe before capital breaks
+#    (about 2.5 minutes; add --skip-grid for about 1.5) -> output/challenge/
+python stress_engine/challenge.py --out output/challenge
+
+# 9. The dashboard: opens in your browser at http://localhost:8501 (Ctrl+C in the terminal to stop)
+streamlit run dashboard/app.py
 
 # Tests
 python -m pytest -q tests
@@ -231,6 +241,6 @@ choice" note and likely interview questions. See [docs/learning/](docs/learning/
 0. The loan book and its risk drivers (done: `data_generation/`)
 1. Scenario design (done: `stress_engine/scenarios.py`)
 2. Probability of default (PD) (done, placeholder model: `stress_engine/pd_model.py`)
-3. Loss given default (LGD) and exposure at default (EAD)
-4. Expected loss and a capital view
-5. Reporting and challenge (maps from `mapping/` slot in here)
+3. Loss given default (LGD) and exposure at default (EAD) (done, placeholder models: `stress_engine/lgd_ead.py`)
+4. Expected loss and a capital view (done: `stress_engine/expected_loss.py`)
+5. Reporting and challenge (done: `dashboard/app.py` and `stress_engine/challenge.py`)
