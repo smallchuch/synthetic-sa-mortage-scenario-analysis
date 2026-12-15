@@ -1,0 +1,41 @@
+{
+  "_about": "Settings for Stage 4 (stress_engine/expected_loss.py): expected loss and a simple capital view. Expected loss itself has no settings (EL = PD x EAD x LGD from Stages 2 and 3). The capital view is a simplified version of APRA's IRB formula for residential mortgages (APS 113, Attachment A) plus a starting capital ratio. Regulatory numbers were read from APRA's APS 113 (2026 clean copy) and APRA's capital buffers explainer in December 2026: check them against the current standards before quoting them. Everything else is a judgement call with a 'why' note.",
+  "el": {
+    "protection": "net",
+    "_why": {
+      "protection": "Which LGD the headline loss uses. 'net' = after LMI claims and Home Guarantee Scheme payments, which is what the lender actually loses. 'gross' = before them, which shows how much of the loss sits with insurers and the Commonwealth. Both are always reported; this only picks the headline."
+    }
+  },
+  "capital": {
+    "asset_correlation": 0.15,
+    "confidence": 0.999,
+    "rw_multiplier": {"owner_occupier_pi": 1.4, "other": 1.7},
+    "rw_floor": 0.05,
+    "scaling_factor": 1.1,
+    "pd_floor": 0.0005,
+    "lgd_floor": 0.10,
+    "lmi_lgd_reduction": 0.20,
+    "pit_weight": 0.25,
+    "redraw_ccf": 0.75,
+    "starting_cet1_ratio": 0.11,
+    "buffer_floor_ratio": 0.0925,
+    "minimum_ratio": 0.045,
+    "pre_provision_profit_rate_pa": 0.0,
+    "_why": {
+      "asset_correlation": "APS 113 Attachment A sets R = 0.15 for residential mortgages. R says how much borrowers' defaults move together with one common economic factor. Mortgages get a fixed, fairly high R because house prices and unemployment hit everyone at once.",
+      "confidence": "The Basel formula sizes capital to cover losses in all but the worst 1-in-1,000 years (99.9%).",
+      "rw_multiplier": "APS 113 Attachment A multiplies K x 12.5 by 1.4 for owner-occupied principal-and-interest loans and 1.7 for other residential mortgages (investor and interest-only). There is also 2.5 for borrowers with five or more investment properties, which this book does not record. These multipliers are APRA's own add-on above the Basel formula, so Australian mortgage risk weights are higher than the pure formula.",
+      "rw_floor": "APS 113 floors each exposure's risk weight at 5%.",
+      "scaling_factor": "APS 113 multiplies total IRB risk-weighted assets by 1.1.",
+      "pd_floor": "APS 113 floors PD at 0.05%.",
+      "lgd_floor": "APS 113 floors residential mortgage LGD at 10% for banks with approved LGD models (20% for those without). With the placeholder LGD below 10% in calm scenarios, the floor binds for most loans: this is true of real Australian mortgage books too.",
+      "lmi_lgd_reduction": "APS 113 does not let the bank count LMI claims in its capital LGD. Instead, loans above 80% LVR with LMI get LGD cut by 20%, still subject to the floor. So the capital LGD starts from the Stage 3 GROSS LGD, not the net one.",
+      "pit_weight": "How far the capital PD and LGD follow the scenario. 0 = each loan's PD and LGD today, held through the scenario (a 'through-the-cycle' rating that barely moves). 1 = the scenario's point-in-time PD each quarter (annualised) and its LGD at that quarter's house prices (risk weights jump as the economy turns). Australian IRB models sit in between, closer to through-the-cycle: rating grades migrate as borrowers deteriorate, but grade PDs are long-run averages and the LGD is already a downturn LGD. 0.25 is a judgement. On this book it already lifts risk-weighted assets by about 80% in SEVERE (and about 170% at 0.5), so it is the setting the capital result is most sensitive to: make it a dashboard slider.",
+      "redraw_ccf": "For performing loans the capital exposure is balance plus 75% of undrawn redraw, the same conversion factor Stage 3 uses for EAD. Capitalised arrears are not added: a performing loan has none.",
+      "starting_cet1_ratio": "Common Equity Tier 1 capital held against this book at the start, as a share of its risk-weighted assets. 11% is a judgement in the range Australian banks report (roughly 11-13% for the majors). A mortgage book on its own has no capital; this allocates it as if the bank held the same ratio across its business.",
+      "buffer_floor_ratio": "Where restrictions on dividends and bonuses start: 4.5% CET1 minimum + 3.75% capital conservation buffer for IRB banks + 1% countercyclical buffer (APRA's default setting). The four major banks carry 1% more (D-SIB buffer), not included. Falling into the buffer is not failure, but it is what a stress test is mainly watched for.",
+      "minimum_ratio": "APS 110 minimum CET1 ratio of 4.5% of risk-weighted assets.",
+      "pre_provision_profit_rate_pa": "Profit the book earns before credit losses, per year, as a share of performing balance. It offsets losses in a real stress test. 0 shows the credit loss alone, which is the clean answer to 'how much capital does this stress eat'. A mortgage book's margin after costs is roughly 0.8-1.2% a year: set it there to see the fuller picture."
+    }
+  }
+}

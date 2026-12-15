@@ -7,7 +7,7 @@ This folder will hold the scenario stress engine, built one stage at a time:
 | 1. Scenario design (built) | `scenarios.py` + `scenario_presets.json`: parameterised quarterly paths, presets, SA2 spread | What paths for rates, house prices and unemployment do we test, and why? |
 | 2. PD (built, placeholder) | `pd_model.py` + `pd_config.json`: quarterly PD per loan along each scenario path, swappable model | Which borrowers stop paying when repayments rise or income falls? |
 | 3. LGD and EAD (built, placeholder) | `lgd_ead.py` + `lgd_ead_config.json`: EAD and LGD per loan per quarter, cure-or-sale LGD on the SA2 house-price path, LMI and guarantee recoveries, swappable models | If they default, how much do we lose? |
-| 4. Expected loss and capital view | EL = PD x LGD x EAD, aggregated by segment and SA2 (rolled up to SA4) | How big is the hit, and where is it concentrated? |
+| 4. Expected loss and capital view (built) | `expected_loss.py` + `el_capital_config.json`: EL = PD x EAD x LGD per loan-quarter, by segment and SA2 (rolled up to SA4), BASE-to-stress attribution, IRB risk weights and the CET1 ratio path | How big is the hit, where is it concentrated, and can the capital take it? |
 | 5. Reporting and challenge | tables, maps (via `mapping/`), sensitivity and back-testing notes | Would a risk committee believe it? |
 
 Every loan carries an ABS SA2 code (`v_loan_book.sa2_code`) and every scenario has
@@ -146,3 +146,66 @@ dollars`; an LGD model needs a `name` and `predict(frame) -> DataFrame` with at 
 `lgd_gross` and `lgd_net`. `frame` is `le.loss_drivers(...)`: the Stage 2 table plus
 `property_value` per quarter and the static loan facts. Use `le.attach(pd_result, book,
 sa2_paths, ead_model, lgd_model)` to add them to an existing Stage 2 result.
+
+## Stage 4: expected loss and a capital view
+
+No new model: for every loan in every quarter,
+
+    EL = default_in_q (Stage 2) x EAD (Stage 3) x LGD (Stage 3)
+
+`default_in_q` is unconditional (survive to the quarter, then default in it), so
+EL adds up across quarters and a loan can only default once. The headline uses
+the net LGD (after LMI and the Home Guarantee Scheme); gross is always reported
+too. The loss rate is 12-quarter EL over the performing balance at the start.
+
+Reports:
+
+* `headline(results)`: EL in $m, loss rate, PD, EAD per $ of balance, LGD,
+  share of the gross loss paid by LMI/HGS, peak RWA change, CET1 trough.
+* `by_segment(res, column, book, areas)`: EL share vs balance share
+  ("concentration" > 1 = more than its share), for first home buyers, LVR band,
+  suburb maturity, investor, interest-only, LMI, SA4; `by_sa2` gives the
+  map-ready SA2 table and `concentration_curve` the share of loss in the worst
+  10/20/50% of SA2s.
+* `attribution(base, stressed)`: the change in EL split exactly into PD, EAD
+  and LGD effects (Shapley: averaged over every order of swapping the factors,
+  loan-quarter by loan-quarter, so the three add up to the total).
+
+**Capital view** (simplified APRA APS 113 IRB for residential mortgages; settings
+and sources in `el_capital_config.json`):
+
+    K  = LGD x [ N( (G(PD) + sqrt(0.15) x G(0.999)) / sqrt(0.85) ) - PD ]
+    RW = max(K x 12.5 x 1.4 (owner-occupier P&I) or 1.7 (other), 5%),   RWA x 1.1
+    PD floor 0.05%, LGD floor 10%, LMI loans above 80% LVR: LGD x 0.8 (LMI claims not counted)
+
+`pit_weight` sets how far the capital PD and LGD follow the scenario (0 = today's,
+held; 1 = the scenario's each quarter). The book starts at an 11% CET1 ratio;
+each quarter `CET1 = start - cumulative EL + cumulative profit` and
+`ratio = CET1 / RWA`, read against the 9.25% buffer line and the 4.5% minimum.
+Profit before losses is 0 by default (credit loss alone).
+
+```python
+from stress_engine import scenarios as sc, pd_model as pdm, lgd_ead as le, expected_loss as el
+book, areas = pdm.load_book("output/sa_mortgages.sqlite")
+cfg = sc.load_config()
+pd_model = pdm.LogisticPD.from_config(book=book, areas=areas, anchors=cfg.anchors)
+setup = el.Setup.build(book, areas, cfg.anchors, pd_model, le.SimpleEAD.from_config(), le.CollateralLGD.from_config())
+base, severe = setup.run(cfg.presets["BASE"]), setup.run(cfg.presets["SEVERE"])
+el.headline({"BASE": base, "SEVERE": severe})
+el.attribution(base, severe)                       # PD / EAD / LGD effects
+el.by_segment(severe, "suburb_maturity", book, areas)
+severe.capital                                     # RWA, CET1, ratio, quarter 0..12
+
+# dashboard: Setup once, then per slider move
+mine = sc.customise(cfg.presets["BASE"], sa_unemployment_rate={"peak": 7.5, "quarters_to_peak": 4})
+r = setup.run(mine)
+# capital sliders re-use the loss result (fast):
+from dataclasses import replace
+setup.attach(r.loss, replace(setup.capital_settings, pit_weight=0.5, pre_provision_profit_rate_pa=0.01)).capital
+el.capital_sensitivity(setup, severe.loss)        # CET1 trough grid
+```
+
+Command line: `python stress_engine/expected_loss.py --out output/el` (about 20 seconds for
+all seven scenarios) prints the headline, loss rate and CET1 paths, the SEVERE attribution,
+segment and SA4 tables, the SA2 concentration and the capital sensitivity grid, and writes CSVs
+(`el_by_sa2.csv` is ready for a Stage 5 map).
