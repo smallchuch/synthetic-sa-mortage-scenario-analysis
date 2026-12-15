@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&family=Inter:wght@600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root { --ink:#2f2f2f; --mut:#8a8a8a; --line:#e3dfd7; --bg:#f7f5f0; --acc:#7a5c9e; --red:#b8432f; }
+  * { box-sizing:border-box; }
+  html, body { margin:0; background:var(--bg); color:var(--ink); font-family:"DM Sans",-apple-system,"Segoe UI",sans-serif;
+    -webkit-font-smoothing:antialiased; overflow:hidden; user-select:none; }
+  body { opacity:0; transition:opacity .35s ease; }
+  body.ready { opacity:1; }
+  #app { position:relative; height:var(--h); display:grid; grid-template-rows:44px 1fr 74px; }
+  .mono { font-family:"JetBrains Mono",ui-monospace,Consolas,monospace; font-size:11px; letter-spacing:.11em;
+    text-transform:uppercase; color:var(--mut); }
+  .big { font-family:Inter,"DM Sans",sans-serif; font-weight:700; letter-spacing:-.02em; font-variant-numeric:tabular-nums; }
+  .i { display:inline-flex; width:14px; height:14px; border-radius:50%; border:1px solid #c4beb3; color:#a09a90;
+    font:600 9px/1 "DM Sans",sans-serif; align-items:center; justify-content:center; margin-left:5px; cursor:help;
+    vertical-align:1px; text-transform:none; letter-spacing:0; }
+  /* top bar */
+  .top { display:flex; align-items:center; justify-content:space-between; gap:16px; }
+  .seg { display:inline-flex; gap:2px; }
+  .seg button { font:500 13.5px "DM Sans",sans-serif; color:#7d7d7d; background:none; border:0; padding:6px 10px;
+    border-radius:999px; cursor:pointer; transition:background .2s, color .2s; }
+  .seg button:hover { color:var(--ink); }
+  .seg button.on { background:#ebe5f2; color:#4b3470; }
+  .tog { display:inline-flex; border:1px solid var(--line); border-radius:999px; padding:2px; margin-left:8px; background:#fbfaf7; }
+  .tog button { font:500 12.5px "DM Sans",sans-serif; color:#7d7d7d; background:none; border:0; padding:4px 11px;
+    border-radius:999px; cursor:pointer; transition:background .2s, color .2s; }
+  .tog button.on { background:var(--ink); color:#fff; }
+  /* middle */
+  .main { display:grid; grid-template-columns:200px 1fr 210px; min-height:0; }
+  .side { display:flex; flex-direction:column; justify-content:center; gap:26px; }
+  .side.right { align-items:flex-end; text-align:right; }
+  .fac .val { font-size:23px; margin:1px 0 3px; }
+  .tot .val { font-size:22px; }
+  .tot.hero .val { font-size:34px; }
+  .tot .vs { font-size:12px; color:var(--mut); font-variant-numeric:tabular-nums; }
+  .tot .val.bad { color:var(--red); }
+  .maps { position:relative; display:flex; gap:10px; min-height:0; transition:opacity .25s ease; }
+  .mapwrap { position:relative; flex:1; min-width:0; display:flex; flex-direction:column; }
+  .mapwrap .hd { position:absolute; left:6px; top:4px; z-index:2; pointer-events:none; }
+  .mapwrap .hd .nm { font:500 13px "DM Sans",sans-serif; }
+  .mapwrap .hd .nm.s { color:var(--acc); }
+  .mapwrap .hd .big { font-size:22px; }
+  .mapwrap svg { flex:1; width:100%; height:100%; min-height:0; }
+  .mapwrap + .mapwrap { border-left:1px dashed #dcd7ce; }
+  svg g.view { transition:opacity .4s ease; }
+  svg path.a { stroke:var(--bg); stroke-width:.7; vector-effect:non-scaling-stroke; cursor:pointer; }
+  svg path.hl { fill:none; stroke:var(--ink); stroke-width:2; vector-effect:non-scaling-stroke; pointer-events:none; }
+  /* bottom */
+  .bottom { display:grid; grid-template-columns:200px 1fr 210px; align-items:center; }
+  .legend .bar { width:180px; height:9px; border-radius:2px; margin:6px 0 3px; }
+  .legend .ends { width:180px; display:flex; justify-content:space-between; font-size:11px; color:var(--mut);
+    font-variant-numeric:tabular-nums; }
+  .player { display:flex; align-items:center; gap:22px; padding:0 30px; }
+  .play { flex:none; width:40px; height:40px; border-radius:50%; background:var(--acc); border:0; cursor:pointer;
+    display:flex; align-items:center; justify-content:center; transition:transform .15s, background .2s; }
+  .play:hover { transform:scale(1.06); background:#6a4e8c; }
+  .track { position:relative; flex:1; height:44px; cursor:pointer; touch-action:none; }
+  .rail, .fill { position:absolute; left:0; top:21px; height:3px; border-radius:2px; }
+  .rail { right:0; background:var(--line); }
+  .fill { background:var(--acc); }
+  .tick { position:absolute; top:17px; width:1.5px; height:11px; background:#d6d1c8; transform:translateX(-.75px); }
+  .tick.on { background:var(--acc); }
+  .tl { position:absolute; top:31px; font-size:11px; color:var(--mut); transform:translateX(-50%); white-space:nowrap; }
+  .thumb { position:absolute; top:14px; width:17px; height:17px; border-radius:50%; background:#fff; border:2px solid var(--acc);
+    transform:translateX(-50%); box-shadow:0 1px 4px rgba(0,0,0,.12); }
+  .bubble { position:absolute; top:-6px; transform:translateX(-50%); font:500 11.5px "JetBrains Mono",monospace; color:var(--acc);
+    white-space:nowrap; }
+  /* tooltip */
+  #tip { position:fixed; z-index:9; pointer-events:none; background:var(--ink); color:#fff; border-radius:9px; padding:9px 12px;
+    font-size:12.5px; line-height:1.45; box-shadow:0 8px 24px rgba(0,0,0,.18); max-width:270px; opacity:0;
+    transition:opacity .15s ease; }
+  #tip.show { opacity:1; }
+  #tip b { font-weight:700; }
+  #tip .sub { color:#bdbdbd; font-size:11.5px; }
+  #tip table { border-collapse:collapse; margin-top:6px; font-variant-numeric:tabular-nums; }
+  #tip td { padding:1px 0; }
+  #tip td + td { padding-left:12px; text-align:right; }
+  #tip th { font:500 10.5px "JetBrains Mono",monospace; color:#bdbdbd; text-align:right; padding-left:12px; letter-spacing:.06em; }
+  #tip tr.cur td { color:#d9c8ef; font-weight:700; }
+</style></head>
+<body>
+<div id="app">
+  <div class="top"><div class="seg" id="metrics"></div><div><span class="tog" id="split"></span><span class="tog" id="view"></span></div></div>
+  <div class="main">
+    <div class="side" id="factors"></div>
+    <div class="maps" id="maps"></div>
+    <div class="side right" id="totals"></div>
+  </div>
+  <div class="bottom">
+    <div class="legend"><div class="mono" id="lgTitle"></div><div class="bar" id="lgBar"></div><div class="ends"><span id="lgLo"></span><span id="lgHi"></span></div></div>
+    <div class="player">
+      <button class="play" id="play" aria-label="Play"></button>
+      <div class="track" id="track"><div class="rail"></div><div class="fill" id="fill"></div><div class="bubble" id="bubble"></div><div class="thumb" id="thumb"></div></div>
+    </div>
+    <div></div>
+  </div>
+</div>
+<div id="tip"></div>
+<script>
+// Animated SA2 map: a Streamlit component that stays mounted across reruns.
+// New scenario data arrives by postMessage and every colour, number and line
+// blends from what is on screen to the new values: no reloads, no jumps.
+const QMS = 700;                            // ms per quarter while playing
+const BLEND = 650;                          // ms to blend to a new scenario
+const PAL = ['#efe9df','#e3d8ea','#cbb5db','#ab8bc8','#8a67b0','#65468e','#3f2763'].map(h => [1,3,5].map(i => parseInt(h.substr(i,2),16)));
+const NULLC = [232,228,220];
+const SVGNS = 'http://www.w3.org/2000/svg';
+const PLAY = '<svg width="14" height="16"><path d="M2 1 L13 8 L2 15Z" fill="#fff"/></svg>';
+const PAUSE = '<svg width="14" height="16"><rect x="2" y="1" width="3.5" height="14" fill="#fff"/><rect x="8.5" y="1" width="3.5" height="14" fill="#fff"/></svg>';
+
+// ---------- Streamlit component protocol (no build step needed) ----------
+const send = (type, data = {}) => window.parent.postMessage(Object.assign({ isStreamlitMessage: true, type }, data), '*');
+window.addEventListener('message', e => { if (e.data && e.data.type === 'streamlit:render') onData(e.data.args.data); });
+send('streamlit:componentReady', { apiVersion: 1 });
+
+// ---------- state ----------
+let D = null, N = 12;
+let S = { t: 0, metric: 'loss_rate', split: false, view: 'adl' };
+let firstVisit = true;
+try { const s = JSON.parse(localStorage.getItem('sa_stress_map') || 'null'); if (s) { S = Object.assign(S, s); firstVisit = false; } } catch (e) {}
+const save = () => { try { localStorage.setItem('sa_stress_map', JSON.stringify(S)); } catch (e) {} };
+let playing = false, last = 0, snap = null, prevMetric = S.metric, switchAt = -1e9, hovered = null, dirty = true;
+let blendAt = -1e9;                         // when new data arrived; screen blends from the old values
+
+// ---------- helpers ----------
+const F = {
+  pct2: v => (v * 100).toFixed(2) + '%', pct1: v => (v * 100).toFixed(1) + '%', pct0: v => (v * 100).toFixed(0) + '%',
+  money: v => '$' + (Math.abs(v) >= 100 ? v.toFixed(0) : v.toFixed(1)) + 'm',
+  chg0: v => (v > 0.0005 ? '+' : '') + (v * 100).toFixed(0) + '%', lvl1: v => v.toFixed(1) + '%', lvl2: v => v.toFixed(2) + '%',
+};
+const fmt = (f, v) => (v === null || v === undefined || Number.isNaN(v)) ? '–' : F[f](v);
+const at = (arr, t) => {                    // linear interpolation along the quarters, null-safe
+  t = Math.min(Math.max(t, 0), N);
+  const i = Math.min(Math.floor(t), N - 1), k = t - i, a = arr[i], b = arr[i + 1];
+  if (k < 1e-6) return a; if (k > 1 - 1e-6) return b;
+  if (a === null && b === null) return null; if (a === null) return b; if (b === null) return a;
+  return a + (b - a) * k;
+};
+const ease = k => k < .5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
+const lerp = (a, b, k) => (a === null || a === undefined) ? b : (b === null || b === undefined) ? a : a + (b - a) * k;
+const mix = (a, b, k) => a.map((c, j) => c + (b[j] - c) * k);
+const rgb = c => `rgb(${c[0] | 0},${c[1] | 0},${c[2] | 0})`;
+function colour(metric, v) {
+  if (v === null || v === undefined) return NULLC;
+  const [lo, hi] = D.metrics[metric].domain;
+  let x = (v - lo) / (hi - lo); x = Math.min(Math.max(x, 0), 1) * (PAL.length - 1);
+  const i = Math.min(Math.floor(x), PAL.length - 2), k = x - i;
+  return PAL[i].map((c, j) => c + (PAL[i + 1][j] - c) * k);
+}
+const el = (tag, attrs = {}, html) => { const e = document.createElement(tag); Object.entries(attrs).forEach(([k, v]) => e.setAttribute(k, v)); if (html !== undefined) e.innerHTML = html; return e; };
+const svgEl = (tag, attrs = {}) => { const e = document.createElementNS(SVGNS, tag); Object.entries(attrs).forEach(([k, v]) => e.setAttribute(k, v)); return e; };
+const info = tip => `<span class="i" data-tip="${tip.replace(/"/g, '&quot;')}">i</span>`;
+
+// ---------- top controls ----------
+const mBox = document.getElementById('metrics');
+function buildTop() {
+  Object.entries(D.metrics).forEach(([k, m]) => {
+    const b = el('button', { 'data-k': k, 'data-tip': m.tip }, m.label);
+    b.onclick = () => { if (k === S.metric) return; prevMetric = S.metric; switchAt = performance.now(); S.metric = k; save(); syncTop(); dirty = true; };
+    mBox.appendChild(b);
+  });
+  toggle('split', [[false, 'Single'], [true, 'Side by side']], 'split', () => fadeMaps(buildMaps));
+  toggle('view', [['adl', 'Adelaide'], ['sa', 'All SA']], 'view', () => { syncViews(); dirty = true; });
+}
+function toggle(id, opts, key, onChange) {
+  const box = document.getElementById(id);
+  opts.forEach(([v, label]) => { const b = el('button', { 'data-v': String(v) }, label); b.onclick = () => { if (S[key] === v) return; S[key] = v; save(); onChange(); syncTop(); }; box.appendChild(b); });
+}
+function syncTop() {
+  mBox.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.k === S.metric));
+  document.querySelectorAll('#split button').forEach(b => b.classList.toggle('on', b.dataset.v === String(S.split)));
+  document.querySelectorAll('#view button').forEach(b => b.classList.toggle('on', b.dataset.v === S.view));
+  const m = D.metrics[S.metric], [lo, hi] = m.domain;
+  document.getElementById('lgTitle').innerHTML = m.label + info(m.tip);
+  document.getElementById('lgBar').style.background = `linear-gradient(90deg, ${PAL.map(rgb).join(',')})`;
+  document.getElementById('lgLo').textContent = fmt(m.fmt, lo);
+  document.getElementById('lgHi').textContent = fmt(m.fmt, hi) + (S.metric.endsWith('rate') || S.metric.endsWith('_m') ? '+' : '');
+}
+
+// ---------- maps ----------
+let maps = [];
+const roleData = role => role === 'scen' ? D.scen : D.cmp;
+function buildMaps() {
+  const box = document.getElementById('maps'); box.innerHTML = ''; maps = [];
+  (S.split ? ['cmp', 'scen'] : ['scen']).forEach(role => {
+    const w = el('div', { class: 'mapwrap' });
+    const hd = el('div', { class: 'hd' }, `<div class="nm ${role === 'scen' ? 's' : ''}"></div><div class="big"></div>`);
+    w.appendChild(hd);
+    const svg = svgEl('svg', { viewBox: '0 0 1000 1000', preserveAspectRatio: 'xMidYMid meet' });
+    const paths = {};
+    ['adl', 'sa'].forEach(v => {
+      const g = svgEl('g', { class: 'view' }); g.dataset.v = v;
+      paths[v] = D.geo[v].map(s => {
+        const p = svgEl('path', { d: s.d, class: 'a' });
+        p.addEventListener('pointerenter', () => { hovered = s; dirty = true; });
+        p.addEventListener('pointerleave', () => { if (hovered === s) hovered = null; dirty = true; });
+        g.appendChild(p); return { el: p, code: s.code, c: null };
+      });
+      const hl = svgEl('path', { class: 'hl' }); g.appendChild(hl); paths[v].hl = hl;
+      svg.appendChild(g);
+    });
+    w.appendChild(svg); box.appendChild(w);
+    maps.push({ role, paths, nm: hd.querySelector('.nm'), big: hd.querySelector('.big'), bigV: null });
+  });
+  syncViews(); dirty = true;
+}
+function syncViews() {
+  document.querySelectorAll('g.view').forEach(g => { const on = g.dataset.v === S.view; g.style.opacity = on ? 1 : 0; g.style.pointerEvents = on ? 'auto' : 'none'; });
+}
+function fadeMaps(fn) { const b = document.getElementById('maps'); b.style.opacity = 0; setTimeout(() => { fn(); b.style.opacity = 1; }, 230); }
+
+// ---------- sparklines (redrawn every frame so a new scenario morphs in) ----------
+function Spark(host, w, h, opt = {}) {
+  const svg = svgEl('svg', { width: w, height: h, style: 'overflow:visible;display:block' });
+  const ref = svgEl('line', { x1: 0, x2: w, stroke: '#b8432f', 'stroke-width': 1, 'stroke-dasharray': '2 3', opacity: .7 });
+  const pb = svgEl('polyline', { fill: 'none', stroke: '#c4beb3', 'stroke-width': 1.5, 'stroke-dasharray': '3 3' });
+  const pa = svgEl('polyline', { fill: 'none', stroke: opt.colour || '#7a5c9e', 'stroke-width': 2, 'stroke-linejoin': 'round' });
+  const cur = svgEl('line', { y1: 0, y2: h, stroke: '#7a5c9e', 'stroke-width': 1, opacity: .3 });
+  const dot = svgEl('circle', { r: 3.5, fill: opt.colour || '#7a5c9e' });
+  if (opt.line !== undefined) svg.appendChild(ref); [pb, pa, cur, dot].forEach(e => svg.appendChild(e)); host.appendChild(svg);
+  return { draw(a, b, t) {   // a, b: arrays of 13 (already blended)
+    const all = a.concat(b).filter(v => v !== null && v !== undefined); if (opt.line !== undefined) all.push(opt.line);
+    let lo = Math.min(...all), hi = Math.max(...all); if (hi - lo < 1e-9) { hi += 1; lo -= 1; }
+    const X = i => i * w / N, Y = v => h - 3 - (v - lo) / (hi - lo) * (h - 6);
+    const pts = arr => arr.map((v, i) => v === null ? null : `${X(i).toFixed(1)},${Y(v).toFixed(1)}`).filter(Boolean).join(' ');
+    pa.setAttribute('points', pts(a)); pb.setAttribute('points', pts(b));
+    if (opt.line !== undefined) { ref.setAttribute('y1', Y(opt.line)); ref.setAttribute('y2', Y(opt.line)); }
+    const x = t * w / N, v = at(a, t); cur.setAttribute('x1', x); cur.setAttribute('x2', x); dot.setAttribute('cx', x); dot.setAttribute('cy', v === null ? -99 : Y(v));
+  } };
+}
+const facEls = [], totEls = [];
+function buildSides() {
+  const fb = document.getElementById('factors');
+  Object.entries(D.factors).forEach(([k, f]) => {
+    const d = el('div', { class: 'fac' }, `<div class="mono">${f.label}${info(f.tip)}</div><div class="val big"></div>`);
+    fb.appendChild(d); facEls.push({ k, f, val: d.querySelector('.val'), sp: Spark(d, 170, 36), shown: null });
+  });
+  const tb = document.getElementById('totals');
+  Object.entries(D.totals).forEach(([k, f], i) => {
+    const d = el('div', { class: 'tot' + (i === 0 ? ' hero' : '') }, `<div class="mono">${f.label}${info(f.tip)}</div><div class="val big"></div><div class="vs"></div>`);
+    let sp = null;
+    if (k === 'cet1') { const h = el('div', { style: 'margin-top:6px' }); d.appendChild(h); sp = Spark(h, 170, 40, { line: D.buffer, colour: '#2f2f2f' }); }
+    tb.appendChild(d); totEls.push({ k, f, sp, val: d.querySelector('.val'), vs: d.querySelector('.vs'), shown: null });
+  });
+}
+
+// ---------- timeline ----------
+const track = document.getElementById('track'), thumb = document.getElementById('thumb'), fill = document.getElementById('fill'), bubble = document.getElementById('bubble');
+let ticks = [];
+function buildTicks() {
+  track.querySelectorAll('.tick,.tl').forEach(e => e.remove());
+  D.quarters.forEach((q, i) => {
+    const x = (i / N * 100) + '%';
+    track.appendChild(el('div', { class: 'tick', style: `left:${x}` }));
+    if (i === 0 || i % 4 === 0 || i === N) track.appendChild(el('div', { class: 'tl', style: `left:${x}` }, i === 0 ? 'Today' : q));
+  });
+  ticks = [...track.querySelectorAll('.tick')];
+}
+const playBtn = document.getElementById('play');
+const setPlay = p => { playing = p; playBtn.innerHTML = p ? PAUSE : PLAY; playBtn.setAttribute('aria-label', p ? 'Pause' : 'Play'); };
+playBtn.onclick = () => { snap = null; if (!playing && S.t >= N - 1e-6) S.t = 0; setPlay(!playing); last = performance.now(); };
+let dragging = false;
+const tFromX = x => { const r = track.getBoundingClientRect(); return Math.min(Math.max((x - r.left) / r.width, 0), 1) * N; };
+track.addEventListener('pointerdown', e => { dragging = true; setPlay(false); snap = null; track.setPointerCapture(e.pointerId); S.t = tFromX(e.clientX); dirty = true; });
+track.addEventListener('pointermove', e => { if (dragging) { S.t = tFromX(e.clientX); dirty = true; } });
+const endDrag = () => { if (!dragging) return; dragging = false; snap = { from: S.t, to: Math.round(S.t), at: performance.now() }; };
+track.addEventListener('pointerup', endDrag); track.addEventListener('pointercancel', endDrag);
+document.addEventListener('keydown', e => {
+  if (e.key === ' ') { e.preventDefault(); playBtn.click(); }
+  if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { setPlay(false); snap = { from: S.t, to: Math.min(N, Math.max(0, Math.round(S.t) + (e.key === 'ArrowRight' ? 1 : -1))), at: performance.now() }; }
+});
+
+// ---------- tooltip ----------
+const tip = document.getElementById('tip');
+let mouse = [0, 0], tipText = null;
+document.addEventListener('pointermove', e => { mouse = [e.clientX, e.clientY]; const t = e.target.closest && e.target.closest('[data-tip]'); tipText = t ? t.dataset.tip : null; dirty = true; });
+document.addEventListener('pointerleave', () => { hovered = null; tipText = null; dirty = true; });
+function placeTip() {
+  const r = tip.getBoundingClientRect(); let x = mouse[0] + 16, y = mouse[1] + 14;
+  if (x + r.width > innerWidth - 6) x = mouse[0] - r.width - 16; if (y + r.height > innerHeight - 6) y = mouse[1] - r.height - 12;
+  tip.style.left = x + 'px'; tip.style.top = y + 'px';
+}
+function areaTip(s, t) {
+  const rows = Object.keys(D.metrics), a = D.scen.sa2[s.code], b = D.cmp.sa2[s.code]; if (!a) return '';
+  const qi = Math.round(t), n = D.scen.loans[s.code] || 0;
+  let h = `<b>${s.name}</b><div class="sub">${s.sa4} · ${n} loans · ${qi === 0 ? 'Today' : D.quarters[qi]}</div>`;
+  h += `<table><tr><td></td><th>${D.scen.name.toUpperCase()}</th><th>${D.cmp.name.toUpperCase()}</th></tr>`;
+  rows.forEach(k => { const f = D.metrics[k].fmt; h += `<tr class="${k === S.metric ? 'cur' : ''}"><td>${D.metrics[k].label}</td><td>${fmt(f, at(a[k], t))}</td><td>${fmt(f, at(b[k], t))}</td></tr>`; });
+  h += '</table>';
+  if (n < 30) h += '<div class="sub" style="margin-top:5px">Few loans here: read with care</div>';
+  return h;
+}
+
+// ---------- render ----------
+function render(now) {
+  const t = S.t;
+  const sw = Math.min((now - switchAt) / 450, 1), k = ease(sw);
+  const bk = ease(Math.min((now - blendAt) / BLEND, 1));   // 1 = fully on the new data
+  maps.forEach(mp => {
+    const sc = roleData(mp.role);
+    ['adl', 'sa'].forEach(v => {
+      mp.paths[v].forEach(p => {
+        const d = sc.sa2[p.code]; if (!d) return;
+        let c = colour(S.metric, at(d[S.metric], t));
+        if (sw < 1) c = mix(colour(prevMetric, at(d[prevMetric], t)), c, k);
+        if (bk < 1 && p.from) c = mix(p.from, c, bk);
+        p.c = c; p.el.style.fill = rgb(c);
+        p.el.style.fillOpacity = (sc.loans[p.code] || 0) < 30 ? .55 : 1;
+      });
+      const hl = mp.paths[v].hl, hp = hovered && mp.paths[v].find(p => p.code === hovered.code);
+      hl.setAttribute('d', hp ? hp.el.getAttribute('d') : '');
+    });
+    mp.nm.textContent = sc.name;
+    const tv = sc.totals[S.metric];
+    mp.bigV = tv ? lerp(mp.bigFrom, at(tv, t), bk) : null;
+    mp.big.textContent = tv ? fmt(D.metrics[S.metric].fmt, mp.bigV) : '';
+  });
+  const blendArr = (o, arr) => bk < 1 && o.fromArr ? arr.map((v, i) => lerp(o.fromArr[i], v, bk)) : arr;
+  facEls.forEach(o => {
+    const a = blendArr(o, D.scen.factors[o.k]); o.cur = a; o.curB = D.cmp.factors[o.k];
+    o.shown = at(a, t); o.val.textContent = fmt(o.f.fmt, o.shown); o.sp.draw(a, o.curB, t);
+  });
+  totEls.forEach(o => {
+    const a = blendArr(o, D.scen.totals[o.k]); o.cur = a;
+    o.shown = at(a, t); const b = at(D.cmp.totals[o.k], t);
+    o.val.textContent = fmt(o.f.fmt, o.shown); o.vs.textContent = `${D.cmp.name}: ${fmt(o.f.fmt, b)}`;
+    if (o.k === 'cet1') { o.val.classList.toggle('bad', o.shown !== null && o.shown < D.buffer); o.sp.draw(a, D.cmp.totals.cet1, t); }
+  });
+  const pct = (t / N * 100) + '%';
+  thumb.style.left = pct; fill.style.width = pct; bubble.style.left = pct;
+  const qi = Math.round(t); bubble.textContent = qi === 0 ? 'Today' : D.quarters[qi];
+  ticks.forEach((e, i) => e.classList.toggle('on', i <= t + 1e-6));
+  if (hovered) { tip.innerHTML = areaTip(hovered, t); tip.classList.add('show'); placeTip(); }
+  else if (tipText) { tip.textContent = tipText; tip.classList.add('show'); placeTip(); }
+  else tip.classList.remove('show');
+}
+function loop(now) {
+  let anim = false;
+  if (playing) { S.t = Math.min(N, Math.max(0, S.t + Math.max(0, now - last) / QMS)); last = Math.max(last, now); anim = true; if (S.t >= N) { setPlay(false); save(); } }
+  if (snap) { const k = Math.min((now - snap.at) / 260, 1); S.t = snap.from + (snap.to - snap.from) * ease(k); anim = true; if (k >= 1) { snap = null; save(); } }
+  if (anim || dirty || now - switchAt < 470 || now - blendAt < BLEND + 20) { dirty = false; render(now); }
+  requestAnimationFrame(loop);
+}
+
+// ---------- data in ----------
+let started = false;
+function onData(nd) {
+  if (!started) {
+    D = nd; N = D.quarters.length - 1; started = true;
+    document.documentElement.style.setProperty('--h', D.height + 'px');
+    send('streamlit:setFrameHeight', { height: D.height });
+    if (!D.metrics[S.metric]) S.metric = 'loss_rate';
+    buildTop(); syncTop(); buildMaps(); buildSides(); buildTicks(); setPlay(false); render(performance.now());
+    requestAnimationFrame(() => document.body.classList.add('ready'));
+    if (firstVisit) setTimeout(() => { S.t = 0; setPlay(true); last = performance.now(); }, 700);
+    requestAnimationFrame(loop);
+    return;
+  }
+  // a rerun: remember what is on screen, swap the data, blend over BLEND ms
+  maps.forEach(mp => { ['adl', 'sa'].forEach(v => mp.paths[v].forEach(p => p.from = p.c)); mp.bigFrom = mp.bigV; });
+  facEls.concat(totEls).forEach(o => o.fromArr = o.cur ? o.cur.slice() : null);
+  const sameQuarters = JSON.stringify(nd.quarters) === JSON.stringify(D.quarters);
+  D = nd; N = D.quarters.length - 1;
+  if (!sameQuarters) buildTicks();
+  syncTop(); blendAt = performance.now(); dirty = true;
+}
+</script>
+</body></html>

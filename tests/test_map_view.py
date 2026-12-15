@@ -1,0 +1,75 @@
+"""Tests for dashboard/map_view.py: the per-SA2, per-quarter frames behind the animated map.
+
+The map must tell the same story as the engine: SA2 losses add up to the book's loss, and the
+portfolio readouts match the engine's own quarterly summary. Same made-up SA2 grid as the other tests.
+"""
+import os
+import sys
+
+import numpy as np
+import pandas as pd
+import pytest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "data_generation"))
+sys.path.insert(0, os.path.join(ROOT, "dashboard"))
+import build_sa2_areas  # noqa: E402
+import generate_sa_mortgages as gen  # noqa: E402
+import map_view  # noqa: E402
+from stress_engine import challenge as ch  # noqa: E402
+from stress_engine import scenarios as sc  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def run(tmp_path_factory):
+    rng = np.random.default_rng(3)
+    rows = [{"sa2_code": f"{sa4}{j:06d}", "sa2_name": f"Area {sa4}-{j}", "sa4_code": sa4,
+             "sa2_lat": -34.9 + rng.normal(0, 0.3), "sa2_lon": 138.6 + rng.normal(0, 0.3)}
+            for sa4 in range(401, 408) for j in range(4)]
+    areas = build_sa2_areas.build(pd.DataFrame(rows))
+    out = tmp_path_factory.mktemp("book")
+    loans, borrowers, properties = gen.generate(1500, 11, areas)
+    db, _ = gen.write_outputs(str(out), loans, borrowers, properties, areas)
+    setup, cfg = ch.default_setup(db)
+    scen = cfg.presets["SEVERE"]
+    res = setup.run(scen)
+    paths = sc.build_paths(scen, setup.anchors)
+    return setup, res, map_view.frames(res, paths, setup, "Severe")
+
+
+def test_shapes_of_frames(run):
+    setup, res, fr = run
+    assert set(fr["sa2"]) == set(setup.book.sa2_code.astype(str))
+    for d in fr["sa2"].values():
+        assert set(d) == set(map_view.METRICS)
+        assert all(len(v) == 13 for v in d.values())        # today + 12 quarters
+        assert d["loss_rate"][0] == 0 and d["lgd"][0] is None
+
+
+def test_sa2_losses_add_up_to_the_book(run):
+    setup, res, fr = run
+    total = sum(d["loss_m"][-1] for d in fr["sa2"].values())
+    assert total == pytest.approx(res.loan_quarter.el_net.sum() / 1e6, rel=1e-3)
+    assert fr["totals"]["loss_m"][-1] == pytest.approx(total, rel=1e-3)
+
+
+def test_totals_match_engine_summary(run):
+    setup, res, fr = run
+    bq = res.by_quarter.sort_values("quarter")
+    assert np.allclose(fr["totals"]["loss_rate"][1:], bq.cum_loss_rate_net, atol=1e-5)  # frames are rounded to 5 dp
+    assert np.allclose(fr["totals"]["cet1"], res.capital.sort_values("quarter").cet1_ratio, atol=1e-5)
+
+
+def test_cumulative_metrics_never_fall(run):
+    _, _, fr = run
+    for d in fr["sa2"].values():
+        for m in ("loss_rate", "loss_m", "default_rate", "ead_m"):
+            assert all(b >= a - 1e-9 for a, b in zip(d[m], d[m][1:]))
+
+
+def test_colour_range_uses_reference(run):
+    _, _, fr = run
+    mild = {"sa2": {k: {m: [0.0] * 13 for m in map_view.METRICS} for k in fr["sa2"]}}
+    lo, hi = map_view._domain("loss_rate", "cum", mild, mild, fr)
+    assert lo == 0 and hi > 0

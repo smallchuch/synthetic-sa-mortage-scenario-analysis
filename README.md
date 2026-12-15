@@ -30,7 +30,11 @@ stress_engine/       The stress test itself, built stage by stage (PD, LGD, EAD,
   el_capital_config.json     capital settings (APRA IRB formula, CET1 start and buffers), each with a "why" note
   challenge.py               Stage 5: macro and assumption sensitivity, reverse stress test, breach frontier
 dashboard/
-  app.py                     Stage 5: the stress-testing dashboard (Streamlit, sliders -> portfolio over 12 quarters)
+  app.py                     Stage 5: the stress-testing dashboard (Streamlit): animated SA2 map first, then curves,
+                             drivers and challenge tabs
+  map_view.py                per-SA2, per-quarter frames for the map (aggregates engine output, no modelling)
+  stress_map/index.html      the map component: plain HTML + JS, no build step; blends between scenarios
+  theme.py                   shared look (same palette and fonts as the author's other dashboards)
 docs/
   validation_report.md       output of validate.py for the default seed
   learning/                  pointer to the staged learning guide
@@ -97,7 +101,8 @@ python stress_engine/expected_loss.py --out output/el
 #    (about 2.5 minutes; add --skip-grid for about 1.5) -> output/challenge/
 python stress_engine/challenge.py --out output/challenge
 
-# 9. The dashboard: opens in your browser at http://localhost:8501 (Ctrl+C in the terminal to stop)
+# 9. The dashboard: opens in your browser at http://localhost:8501 (Ctrl+C in the terminal to stop).
+#    The map uses the SA2 boundaries cached by step 4 (downloaded once if missing).
 streamlit run dashboard/app.py
 
 # Tests
