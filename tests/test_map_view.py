@@ -73,3 +73,17 @@ def test_colour_range_uses_reference(run):
     mild = {"sa2": {k: {m: [0.0] * 13 for m in map_view.METRICS} for k in fr["sa2"]}}
     lo, hi = map_view._domain("loss_rate", "cum", mild, mild, fr)
     assert lo == 0 and hi > 0
+
+
+def test_five_year_horizon_runs_through_engine_and_map(run):
+    """The dashboard asks for 20 quarters through the engine's own horizon setting, with no engine change."""
+    from dataclasses import replace
+    setup, _, _ = run
+    s20 = replace(setup, anchors=replace(setup.anchors, horizon_quarters=20))
+    scen = sc.load_config().presets["SEVERE"]
+    res = s20.run(scen)
+    assert len(res.capital) == 21 and res.by_quarter.quarter.max() == 20
+    fr = map_view.frames(res, sc.build_paths(scen, s20.anchors), s20, "Worst")
+    assert len(fr["totals"]["loss_rate"]) == 21 and len(fr["factors"]["cash_rate"]) == 21
+    some = next(iter(fr["sa2"].values()))
+    assert len(some["loss_rate"]) == 21
