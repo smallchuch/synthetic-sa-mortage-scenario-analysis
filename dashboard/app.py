@@ -6,11 +6,12 @@ Three tabs:
   spread across South Australia quarter by quarter.
 * Controls: the scenario set-up. Pick one of four scenarios (Best, Baseline,
   Rate shock, Worst); it draws the cash rate, house price and unemployment
-  curves, and any curve can be dragged to reshape it. Best, Baseline and Worst
-  stay on every chart as reference lines, and the outcome row (profit, loss,
-  capital, defaults) reruns when a curve is let go.
-* Breaking point: a reverse stress test. How much worse than the scenario on
-  screen before the bank's capital falls through its buffer and minimum?
+  curves. Each curve has one handle per year that drags up, down, left or
+  right (never past its neighbours). Best, Baseline and Worst stay on every
+  chart as reference lines, and the outcome row (profit, loss, capital,
+  defaults) reruns when a handle is let go.
+* Sheet: the map's numbers as a heatmap table, every SA2 by every quarter,
+  for any map measure, coloured exactly as the map colours it.
 
 The dashboard runs a 5-year horizon (20 quarters) through the engine's own
 `horizon_quarters` setting; the engine, presets and Stage 1-4 scripts keep
@@ -33,9 +34,6 @@ import os
 import sys
 from dataclasses import replace
 
-import numpy as np
-import pandas as pd
-import plotly.graph_objects as go
 import streamlit as st
 import streamlit.components.v1 as components
 
@@ -46,7 +44,6 @@ sys.path.insert(0, HERE)
 import curves as cv  # noqa: E402
 import map_view  # noqa: E402
 import theme as th  # noqa: E402
-from stress_engine import challenge as ch  # noqa: E402
 from stress_engine import expected_loss as el  # noqa: E402
 from stress_engine import lgd_ead as le  # noqa: E402
 from stress_engine import pd_model as pdm  # noqa: E402
@@ -62,6 +59,7 @@ REFS = {"best": "BEST", "base": "BASE", "worst": "SEVERE"}
 # so new numbers blend in on screen instead of reloading.
 stress_map = components.declare_component("stress_map", path=os.path.join(HERE, "stress_map"))
 curve_editor = components.declare_component("curve_editor", path=os.path.join(HERE, "curve_editor"))
+sheet_view = components.declare_component("sheet_view", path=os.path.join(HERE, "sheet_view"))
 
 st.set_page_config(page_title="SA mortgage stress test", layout="wide", initial_sidebar_state="collapsed")
 st.markdown(th.CSS, unsafe_allow_html=True)
@@ -99,31 +97,13 @@ def get_result(db: str, scenario_json: str, capital_json: str):
 def get_frames(db: str, scenario_json: str, capital_json: str, name: str):
     setup, _ = get_setup(db)
     res, sp = get_result(db, scenario_json, capital_json)
-    return map_view.frames(res, sp, setup, name)
+    return map_view.frames(res, sp, setup, name, json.loads(capital_json)["pre_provision_profit_rate_pa"])
 
 
 @st.cache_data(show_spinner="Drawing SA2 boundaries (once)...")
 def get_shapes(db: str):
     setup, _ = get_setup(db)
     return map_view.shapes(setup.areas)
-
-
-@st.cache_data(max_entries=8, show_spinner=False)
-def get_breaking(db: str, scenario_json: str, capital_json: str):
-    """Capital ratio low point as the scenario is scaled: severity k blends Baseline (0) to the
-    scenario (1) and beyond, quarter by quarter, on every path (scenarios.blend)."""
-    setup, cfg = get_setup(db)
-    capital = replace(setup.capital_settings, **json.loads(capital_json))
-    bp = sc.build_paths(cfg.presets["BASE"], setup.anchors)
-    spth = sc.build_paths(sc.scenario_from_dict(json.loads(scenario_json)), setup.anchors)
-    rows = []
-    for k in np.round(np.arange(0, 2.01, 0.25), 2):
-        p = sc.blend(bp, spth, float(k), scenario_id=f"x{k:g}")
-        r = ch.summarise(ch.run_state_paths(setup, p, capital))
-        rows.append({"severity": float(k), "cet1_trough": r["cet1_trough"], "loss_rate": r["loss_rate_net"],
-                     "unemployment": p.sa_unemployment_rate.max(), "prices": p.sa_hpi_change_from_now.min(),
-                     "cash_rate": p.cash_rate.max()})
-    return pd.DataFrame(rows)
 
 
 if not os.path.exists(DB):
@@ -189,7 +169,7 @@ c_eb.markdown('<p class="eyebrow">SA mortgage book · stress test · 5 years</p>
 c_vs.markdown('<div class="vs-label">vs</div>', unsafe_allow_html=True)
 compare = c_cmp.selectbox("Compare with", presets, index=presets.index("BASE"), format_func=SHORT.get,
                           label_visibility="collapsed", help="The map's side-by-side view compares against this.")
-tab_map, tab_time, tab_break = st.tabs(["Map", "Controls", "Breaking point"])
+tab_map, tab_time, tab_sheet = st.tabs(["Map", "Controls", "Sheet"])
 with tab_time:  # the scenario picker lives on the Controls tab, above the curves it draws
     st.segmented_control("Scenario", presets, key="preset", on_change=on_preset, format_func=SHORT.get,
                          label_visibility="collapsed",
@@ -232,14 +212,14 @@ for w in sc.check(paths):
 # 1. Map (the main view)
 # ----------------------------------------------------------------------------
 quarters = ["Today"] + list(paths.sort_values("quarter").period)
+map_data = map_view.payload(get_shapes(DB), get_frames(DB, scen_json, cap_json, scen_label),
+                            get_frames(DB, cmp_json, cap_json, cmp_label), quarters, s,
+                            baseline=get_frames(DB, sj(PRESETS["BASE"]), cap_json, "Baseline"),
+                            references=(get_frames(DB, sj(PRESETS["SEVERE"]), cap_json, "Worst"),
+                                        get_frames(DB, sj(PRESETS["BEST"]), cap_json, "Best")),
+                            height=720)
 with tab_map:
-    stress_map(data=map_view.payload(get_shapes(DB), get_frames(DB, scen_json, cap_json, scen_label),
-                                     get_frames(DB, cmp_json, cap_json, cmp_label), quarters, s,
-                                     baseline=get_frames(DB, sj(PRESETS["BASE"]), cap_json, "Baseline"),
-                                     references=(get_frames(DB, sj(PRESETS["SEVERE"]), cap_json, "Worst"),
-                                                 get_frames(DB, sj(PRESETS["BEST"]), cap_json, "Best")),
-                                     height=720),
-               key="stress_map", default=None)
+    stress_map(data=map_data, key="stress_map", default=None)
 
 
 # ----------------------------------------------------------------------------
@@ -290,8 +270,8 @@ with tab_time:
         "ticks": ["Today"] + [quarters[q][:4] for q in range(1, HORIZON + 1)], "panels": panels,
         "labels": {
             "scenario": "Scenario", "outcome": "Outcome", "mine": "Yours",
-            "scenario_tip": "Pick a scenario above, then drag any curve to reshape it. Nearby quarters bend with it; "
-                            "hold Shift to move one quarter. Let go and the engine reruns.",
+            "scenario_tip": "Pick a scenario above, then drag a handle (one per year) up, down, left or right. "
+                            "Handles cannot pass each other in time. Let go and the engine reruns.",
             "outcome_tip": "The loan book's response to the scenario, rerun every time a curve is let go.",
             "best_tip": BEST.description, "base_tip": PRESETS["BASE"].description,
             "worst_tip": PRESETS["SEVERE"].description, "mine_tip": f"The scenario on screen: {SHORT[st.session_state.preset]}"
@@ -299,47 +279,7 @@ with tab_time:
         }}, key="curves", default=None)
 
 # ----------------------------------------------------------------------------
-# 3. Breaking point: a reverse stress test on the scenario on screen
+# 3. Sheet: the map's numbers, every SA2 by every quarter
 # ----------------------------------------------------------------------------
-with tab_break:
-    target = scen if scen.scenario_id not in ("BASE", "BEST") else PRESETS["SEVERE"]  # scaling towards Best never breaks
-    tlabel = SHORT.get(target.scenario_id, target.name)
-    run_key = f"brk:{sj(target)}:{cap_json}"
-    c = st.columns([5, 1.2], vertical_alignment="center")
-    c[0].markdown(f"##### How much worse than {tlabel} before capital breaks?",
-                  help="A reverse stress test starts from the bad outcome and asks what it takes to get there. Every "
-                       f"path is scaled from Baseline (0×) to {tlabel} (1×) and beyond (2× = twice as far from "
-                       "Baseline), the engine reruns at each step, and the lowest capital ratio over five years is "
-                       "plotted. Where the line crosses the buffer or the minimum is the breaking point.")
-    if c[1].button("Run (~1 min)", width="stretch", help="Nine full engine runs over five years."):
-        st.session_state[run_key] = True
-    if st.session_state.get(run_key):
-        b = get_breaking(DB, sj(target), cap_json)
-        fig = go.Figure()
-        fig.add_scatter(x=b.severity, y=b.cet1_trough, mode="lines+markers", line=dict(color=th.ACCENT, width=2.6, shape="spline"),
-                        marker=dict(size=7, color=th.ACCENT, line=dict(color="#fff", width=1.5)),
-                        customdata=b[["unemployment", "prices", "cash_rate", "loss_rate"]],
-                        hovertemplate="<b>%{x:.2f}×</b><br>Capital low point %{y:.1%}<br>Unemployment peak "
-                                      "%{customdata[0]:.1f}%<br>Prices %{customdata[1]:+.0%}<br>Cash rate peak "
-                                      "%{customdata[2]:.2f}%<br>Loss %{customdata[3]:.2%}<extra></extra>")
-        for val, lbl, colour in [(s.buffer_floor_ratio, "Buffer", th.AMBER), (s.minimum_ratio, "Minimum", th.RED)]:
-            fig.add_hline(y=val, line=dict(color=colour, width=1, dash="dot"))
-            xs, ys = b.severity.to_numpy(), b.cet1_trough.to_numpy()
-            below = np.nonzero(ys <= val)[0]
-            if len(below) and below[0] > 0:  # first crossing, straight-line between the two runs around it
-                i = below[0]
-                k = xs[i - 1] + (ys[i - 1] - val) / (ys[i - 1] - ys[i]) * (xs[i] - xs[i - 1])
-                fig.add_scatter(x=[k], y=[val], mode="markers", marker=dict(size=11, color=colour, symbol="circle-open",
-                                line=dict(width=2.5)), hovertemplate=f"{lbl} breaks at {k:.2f}×<extra></extra>")
-                fig.add_annotation(x=k, y=val, text=f"<b>{lbl}</b> {k:.2f}×", showarrow=False, yshift=14,
-                                   font=dict(color=colour, size=12))
-            elif len(below):
-                fig.add_annotation(x=0, y=val, text=f"<b>{lbl}</b> already broken", showarrow=False, yshift=14,
-                                   xanchor="left", font=dict(color=colour, size=12))
-            else:
-                fig.add_annotation(x=xs[-1], y=val, text=f"<b>{lbl}</b> holds to 2×", showarrow=False, yshift=14,
-                                   xanchor="right", font=dict(color=colour, size=12))
-        th.layout(fig, 420, ".1%")
-        fig.update_layout(hovermode="closest", margin=dict(l=6, r=20, t=8, b=6))
-        fig.update_xaxes(tickvals=[0, 0.5, 1, 1.5, 2], ticktext=["Baseline", "0.5×", tlabel, "1.5×", "2×"])
-        st.plotly_chart(fig, width="stretch", config={"displayModeBar": False})
+with tab_sheet:
+    sheet_view(data=map_view.sheet_payload(map_data, height=720), key="sheet_view", default=None)

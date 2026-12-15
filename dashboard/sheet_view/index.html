@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&family=Inter:wght@600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root { --ink:#2f2f2f; --mut:#8a8a8a; --line:#e3dfd7; --bg:#f7f5f0; --acc:#7a5c9e; }
+  * { box-sizing:border-box; }
+  html, body { margin:0; background:var(--bg); color:var(--ink); font-family:"DM Sans",-apple-system,"Segoe UI",sans-serif;
+    -webkit-font-smoothing:antialiased; overflow:hidden; }
+  body { opacity:0; transition:opacity .35s ease; }
+  body.ready { opacity:1; }
+  #app { height:var(--h); display:grid; grid-template-rows:44px 1fr; }
+  .top { display:flex; align-items:center; justify-content:space-between; gap:16px; user-select:none; }
+  .seg { display:inline-flex; gap:2px; flex-wrap:wrap; }
+  .seg button { font:500 13.5px "DM Sans",sans-serif; color:#7d7d7d; background:none; border:0; padding:6px 10px;
+    border-radius:999px; cursor:pointer; transition:background .2s, color .2s; }
+  .seg button:hover { color:var(--ink); }
+  .seg button.on { background:#ebe5f2; color:#4b3470; }
+  .tog { display:inline-flex; border:1px solid var(--line); border-radius:999px; padding:2px; background:#fbfaf7; white-space:nowrap; }
+  .tog button { font:500 12.5px "DM Sans",sans-serif; color:#7d7d7d; background:none; border:0; padding:4px 11px;
+    border-radius:999px; cursor:pointer; transition:background .2s, color .2s; }
+  .tog button.on { background:var(--ink); color:#fff; }
+  /* the sheet */
+  .wrap { overflow:auto; min-height:0; border-top:1px solid var(--line); scrollbar-width:thin; scrollbar-color:#d6d1c8 transparent; }
+  table { border-collapse:separate; border-spacing:0; font-variant-numeric:tabular-nums; width:max-content; min-width:100%; }
+  th, td { padding:0; height:26px; }
+  thead th { position:sticky; top:0; z-index:3; background:var(--bg); font:500 11px "JetBrains Mono",ui-monospace,Consolas,monospace;
+    letter-spacing:.06em; color:var(--mut); text-align:center; height:34px; border-bottom:1px solid var(--line); cursor:pointer;
+    user-select:none; min-width:62px; }
+  thead th:hover, thead th.sorted { color:var(--ink); }
+  thead th.sorted::after { content:' ↓'; color:var(--acc); }
+  thead th.sorted.asc::after { content:' ↑'; }
+  th.name, td.name { position:sticky; left:0; z-index:2; background:var(--bg); text-align:left; padding:0 14px 0 2px;
+    min-width:230px; max-width:230px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; border-right:1px solid var(--line); }
+  thead th.name { z-index:4; font:500 11px "JetBrains Mono",monospace; }
+  td.name { font:500 13px "DM Sans",sans-serif; }
+  td.name .r { color:var(--mut); font-size:11.5px; margin-left:6px; }
+  tr.total td { position:sticky; top:34px; z-index:2; border-bottom:1px solid #d6d1c8; font-weight:700; }
+  tr.total td.name { z-index:3; font-weight:700; }
+  td.c { font:500 11px "JetBrains Mono",monospace; text-align:center; transition:background-color .45s ease, color .45s ease;
+    border-right:1px solid rgba(247,245,240,.7); border-bottom:1px solid rgba(247,245,240,.7); cursor:default; }
+  tbody tr:hover td.name { color:var(--acc); }
+  td.c.hl { box-shadow:inset 0 0 0 2px var(--ink); }
+  .few td.name { color:#a9a49b; }
+  .i { display:inline-flex; width:14px; height:14px; border-radius:50%; border:1px solid #c4beb3; color:#a09a90;
+    font:600 9px/1 "DM Sans",sans-serif; align-items:center; justify-content:center; margin-left:6px; cursor:help;
+    vertical-align:1px; letter-spacing:0; }
+  #tip { position:fixed; z-index:9; pointer-events:none; background:var(--ink); color:#fff; border-radius:9px; padding:9px 12px;
+    font-size:12.5px; line-height:1.45; box-shadow:0 8px 24px rgba(0,0,0,.18); max-width:280px; opacity:0; transition:opacity .15s ease; }
+  #tip.show { opacity:1; }
+  #tip .sub { color:#bdbdbd; font-size:11.5px; }
+  #tip table { border-collapse:collapse; margin-top:6px; min-width:0; }
+  #tip td { padding:1px 0; height:auto; }
+  #tip td + td { padding-left:14px; text-align:right; }
+  #tip tr.cur td { color:#d9c8ef; font-weight:700; }
+</style></head>
+<body>
+<div id="app">
+  <div class="top"><div class="seg" id="metrics"></div><span class="tog" id="which"></span></div>
+  <div class="wrap" id="wrap"><table><thead id="head"></thead><tbody id="body"></tbody></table></div>
+</div>
+<div id="tip"></div>
+<script>
+// Sheet: every SA2 (rows) by every quarter (columns) for one map measure, coloured exactly
+// as the map colours it. A Streamlit component that stays mounted: switching the measure or
+// the scenario recolours the cells in place (CSS transitions), it never rebuilds the page.
+const hex = h => [1, 3, 5].map(i => parseInt(h.substr(i, 2), 16));
+const GOOD = ['#fdfcfa', '#e6dcef', '#c4acd9', '#9a7bbf', '#7a5c9e', '#553a7d'].map(hex);
+const BAD = ['#fdfcfa', '#f5d9cf', '#e9ab97', '#d4735a', '#b8432f', '#8c2a1b'].map(hex);
+const NULLC = [232, 228, 220];
+const send = (type, data = {}) => window.parent.postMessage(Object.assign({ isStreamlitMessage: true, type }, data), '*');
+window.addEventListener('message', e => { if (e.data && e.data.type === 'streamlit:render') onData(e.data.args.data); });
+send('streamlit:componentReady', { apiVersion: 1 });
+
+let D = null, N = 20, cells = [], rows = [];
+let S = { metric: 'loss_rate', which: 'scen', sort: null, asc: false };
+try { const s = JSON.parse(localStorage.getItem('sa_stress_sheet') || 'null'); if (s) S = Object.assign(S, s); } catch (e) {}
+const save = () => { try { localStorage.setItem('sa_stress_sheet', JSON.stringify(S)); } catch (e) {} };
+
+const F = {   // tooltip formats (same as the map)
+  pct2: v => (v * 100).toFixed(2) + '%', pct1: v => (v * 100).toFixed(1) + '%', pct0: v => (v * 100).toFixed(0) + '%',
+  money: v => (v < -0.05 ? '−' : '') + '$' + Math.abs(v).toFixed(1) + 'm',
+  pl: v => Math.abs(v) < 0.05 ? 'Break-even' : '$' + Math.abs(v).toFixed(1) + 'm ' + (v > 0 ? 'profit' : 'loss'),
+  chg0: v => (v > 0.0005 ? '+' : '') + (v * 100).toFixed(0) + '%', lvl1: v => v.toFixed(1) + '%', lvl2: v => v.toFixed(2) + '%',
+};
+const C = {   // compact formats for the cells (unit in the tooltip)
+  pct2: v => (v * 100).toFixed(2), pct1: v => (v * 100).toFixed(1), pct0: v => (v * 100).toFixed(0),
+  money: v => v.toFixed(1), pl: v => (v > 0.05 ? '+' : v < -0.05 ? '−' : '') + Math.abs(v).toFixed(1),
+  chg0: v => (v > 0.0005 ? '+' : '') + (v * 100).toFixed(0), lvl1: v => v.toFixed(1), lvl2: v => v.toFixed(2),
+};
+const ok = v => v !== null && v !== undefined && !Number.isNaN(v);
+const fmt = (f, v) => ok(v) ? F[f](v) : '–';
+const cfmt = (f, v) => ok(v) ? C[f](v) : '';
+const ramp = (pal, x) => { x = Math.min(Math.max(x, 0), 1) * (pal.length - 1); const i = Math.min(Math.floor(x), pal.length - 2), k = x - i; return pal[i].map((c, j) => c + (pal[i + 1][j] - c) * k); };
+function colour(metric, v, q) {   // the map's colour rule
+  const sc = D.metrics[metric].scale, mid = sc.neutral[q];
+  if (!ok(v) || !ok(mid)) return NULLC;
+  const worse = (sc.good_high ? -1 : 1) * (v - mid);
+  return worse >= 0 ? ramp(BAD, worse / sc.bad) : ramp(GOOD, -worse / sc.good);
+}
+const rgb = c => `rgb(${c[0] | 0},${c[1] | 0},${c[2] | 0})`;
+const dark = c => (0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]) < 150;
+const info = t => `<span class="i" data-tip="${t.replace(/"/g, '&quot;')}">i</span>`;
+const data = () => S.which === 'scen' ? D.scen : D.cmp;
+
+// ---------- top controls ----------
+function buildTop() {
+  const m = document.getElementById('metrics'); m.innerHTML = '';
+  Object.entries(D.metrics).forEach(([k, x]) => {
+    const b = document.createElement('button'); b.textContent = x.label; b.dataset.k = k; b.dataset.tip = x.tip;
+    b.onclick = () => { if (S.metric === k) return; S.metric = k; save(); syncTop(); paint(); };
+    m.appendChild(b);
+  });
+  const w = document.getElementById('which'); w.innerHTML = '';
+  for (const [v, label] of [['scen', D.scen.name], ['cmp', D.cmp.name]]) {
+    const b = document.createElement('button'); b.textContent = label; b.dataset.v = v;
+    b.onclick = () => { if (S.which === v) return; S.which = v; save(); syncTop(); paint(); };
+    w.appendChild(b);
+  }
+}
+function syncTop() {
+  document.querySelectorAll('#metrics button').forEach(b => b.classList.toggle('on', b.dataset.k === S.metric));
+  const w = document.querySelectorAll('#which button');
+  w[0].textContent = D.scen.name; w[1].textContent = D.cmp.name;
+  w.forEach(b => b.classList.toggle('on', b.dataset.v === S.which));
+}
+
+// ---------- the table (built once; later only text, colour and row order change) ----------
+function build() {
+  const head = document.getElementById('head'), body = document.getElementById('body');
+  let h = `<tr><th class="name" data-q="name">SA2${info(D.sheet_tip)}</th>`;
+  D.quarters.forEach((q, i) => h += `<th data-q="${i}">${i === 0 ? 'Today' : q}</th>`);
+  head.innerHTML = h + '</tr>';
+  head.querySelectorAll('th').forEach(th => th.addEventListener('click', e => {
+    if (e.target.classList.contains('i')) return;
+    const q = th.dataset.q, key = q === 'name' ? null : +q;
+    if (S.sort === key) S.asc = !S.asc; else { S.sort = key; S.asc = key === null; }
+    save(); order();
+  }));
+  body.innerHTML = ''; cells = []; rows = [];
+  const mk = (code, name, sa4, cls) => {
+    const tr = document.createElement('tr'); if (cls) tr.className = cls;
+    const td = document.createElement('td'); td.className = 'name';
+    td.innerHTML = code === '_total' ? name : `${name}<span class="r">${sa4}</span>`; tr.appendChild(td);
+    const cs = [];
+    for (let q = 0; q <= N; q++) { const c = document.createElement('td'); c.className = 'c'; c.dataset.code = code; c.dataset.q = q; tr.appendChild(c); cs.push(c); }
+    body.appendChild(tr); return { tr, code, name, cs };
+  };
+  const total = mk('_total', 'All areas', '', 'total');
+  cells.push(total);
+  D.areas.forEach(a => { const r = mk(a.code, a.name, a.sa4, (D.scen.loans[a.code] || 0) < 30 ? 'few' : ''); cells.push(r); rows.push(r); });
+}
+function val(code, q) {
+  const d = data();
+  if (code === '_total') { const t = d.totals[S.metric]; return t ? t[q] : null; }
+  const a = d.sa2[code]; return a ? a[S.metric][q] : null;
+}
+function paint() {
+  const m = D.metrics[S.metric];
+  for (const r of cells) for (let q = 0; q <= N; q++) {
+    const v = val(r.code, q), c = r.cs[q];
+    if (r.code === '_total') { c.style.backgroundColor = 'var(--bg)'; c.style.color = 'var(--ink)'; c.textContent = cfmt(m.fmt, v); continue; }
+    const col = colour(S.metric, v, q);   // book totals stay uncoloured: the colours are scaled for single areas
+    c.style.backgroundColor = rgb(col); c.style.color = dark(col) ? '#fff' : '#2f2f2f'; c.textContent = cfmt(m.fmt, v);
+  }
+  order();
+}
+function order() {
+  document.querySelectorAll('#head th').forEach(th => {
+    const on = (th.dataset.q === 'name' && S.sort === null) || (+th.dataset.q === S.sort && th.dataset.q !== 'name');
+    th.classList.toggle('sorted', on); th.classList.toggle('asc', on && S.asc);
+  });
+  const key = r => S.sort === null ? r.name : val(r.code, S.sort);
+  const sorted = rows.slice().sort((a, b) => {
+    const x = key(a), y = key(b);
+    if (S.sort === null) return S.asc ? x.localeCompare(y) : y.localeCompare(x);
+    if (!ok(x) && !ok(y)) return 0; if (!ok(x)) return 1; if (!ok(y)) return -1;
+    return S.asc ? x - y : y - x;
+  });
+  const body = document.getElementById('body');
+  sorted.forEach(r => body.appendChild(r.tr));
+}
+
+// ---------- tooltip ----------
+const tip = document.getElementById('tip');
+let mouse = [0, 0], hl = null;
+document.addEventListener('pointermove', e => {
+  mouse = [e.clientX, e.clientY];
+  const c = e.target.closest && e.target.closest('td.c'), t = e.target.closest && e.target.closest('[data-tip]');
+  if (hl && hl !== c) { hl.classList.remove('hl'); hl = null; }
+  if (c) { hl = c; c.classList.add('hl'); tip.innerHTML = cellTip(c.dataset.code, +c.dataset.q); }
+  else if (t) tip.textContent = t.dataset.tip;
+  else { tip.classList.remove('show'); return; }
+  tip.classList.add('show'); place();
+});
+document.addEventListener('pointerleave', () => { tip.classList.remove('show'); if (hl) hl.classList.remove('hl'); hl = null; });
+function place() {
+  const r = tip.getBoundingClientRect(); let x = mouse[0] + 16, y = mouse[1] + 14;
+  if (x + r.width > innerWidth - 6) x = mouse[0] - r.width - 16; if (y + r.height > innerHeight - 6) y = mouse[1] - r.height - 12;
+  tip.style.left = x + 'px'; tip.style.top = y + 'px';
+}
+function cellTip(code, q) {
+  const m = D.metrics[S.metric], a = code === '_total' ? null : D.areas.find(x => x.code === code);
+  const pick = (d) => code === '_total' ? (d.totals[S.metric] || [])[q] : (d.sa2[code] || {})[S.metric]?.[q];
+  const n = code === '_total' ? null : (D.scen.loans[code] || 0);
+  let h = `<b>${a ? a.name : 'All areas'}</b><div class="sub">${a ? a.sa4 + ' · ' + n + ' loans · ' : ''}${q === 0 ? 'Today' : D.quarters[q]}</div>`;
+  h += `<table><tr class="${S.which === 'scen' ? 'cur' : ''}"><td>${D.scen.name}</td><td>${fmt(m.fmt, pick(D.scen))}</td></tr>`
+     + `<tr class="${S.which === 'cmp' ? 'cur' : ''}"><td>${D.cmp.name}</td><td>${fmt(m.fmt, pick(D.cmp))}</td></tr></table>`;
+  if (n !== null && n < 30) h += '<div class="sub" style="margin-top:5px">Few loans here: read with care</div>';
+  return h;
+}
+
+// ---------- data in ----------
+let started = false;
+function onData(nd) {
+  const rebuild = !D || nd.quarters.length !== D.quarters.length || nd.areas.length !== D.areas.length;
+  D = nd; N = D.quarters.length - 1;
+  if (!D.metrics[S.metric]) S.metric = 'loss_rate';
+  if (!started) {
+    started = true;
+    document.documentElement.style.setProperty('--h', D.height + 'px');
+    send('streamlit:setFrameHeight', { height: D.height });
+    requestAnimationFrame(() => document.body.classList.add('ready'));
+  }
+  if (rebuild) { buildTop(); build(); }
+  syncTop(); paint();
+}
+</script>
+</body></html>

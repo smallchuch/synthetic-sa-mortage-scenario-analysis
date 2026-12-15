@@ -36,6 +36,7 @@
   .tot.hero .val { font-size:34px; }
   .tot .vs { font-size:12px; color:var(--mut); font-variant-numeric:tabular-nums; }
   .tot .val.bad { color:var(--red); }
+  .tot .val.good { color:var(--acc); }
   .maps { position:relative; display:flex; gap:10px; min-height:0; transition:opacity .25s ease; }
   .mapwrap { position:relative; flex:1; min-width:0; display:flex; flex-direction:column; }
   .mapwrap .hd { position:absolute; left:6px; top:4px; z-index:2; pointer-events:none; }
@@ -133,6 +134,8 @@ let blendAt = -1e9;                         // when new data arrived; screen ble
 const F = {
   pct2: v => (v * 100).toFixed(2) + '%', pct1: v => (v * 100).toFixed(1) + '%', pct0: v => (v * 100).toFixed(0) + '%',
   money: v => (v < -0.05 ? '−' : '') + '$' + (Math.abs(v) >= 100 ? Math.abs(v).toFixed(0) : Math.abs(v).toFixed(1)) + 'm',
+  absmoney: v => '$' + (Math.abs(v) >= 100 ? Math.abs(v).toFixed(0) : Math.abs(v).toFixed(1)) + 'm',
+  pl: v => Math.abs(v) < 0.05 ? 'Break-even' : '$' + (Math.abs(v) >= 100 ? Math.abs(v).toFixed(0) : Math.abs(v).toFixed(1)) + 'm ' + (v > 0 ? 'profit' : 'loss'),
   chg0: v => (v > 0.0005 ? '+' : '') + (v * 100).toFixed(0) + '%', lvl1: v => v.toFixed(1) + '%', lvl2: v => v.toFixed(2) + '%',
 };
 const fmt = (f, v) => (v === null || v === undefined || Number.isNaN(v)) ? '–' : F[f](v);
@@ -265,7 +268,7 @@ function buildSides() {
     const d = el('div', { class: 'tot' + (i === 0 ? ' hero' : '') }, `<div class="mono">${f.label}${info(f.tip)}</div><div class="val big"></div><div class="vs"></div>`);
     let sp = null;
     if (k === 'cet1') { const h = el('div', { style: 'margin-top:6px' }); d.appendChild(h); sp = Spark(h, 170, 40, { line: D.buffer, colour: '#2f2f2f' }); }
-    tb.appendChild(d); totEls.push({ k, f, sp, val: d.querySelector('.val'), vs: d.querySelector('.vs'), shown: null });
+    tb.appendChild(d); totEls.push({ k, f, sp, val: d.querySelector('.val'), vs: d.querySelector('.vs'), lab: d.querySelector('.mono').firstChild, shown: null });
   });
 }
 
@@ -349,8 +352,9 @@ function render(now) {
   totEls.forEach(o => {
     const a = blendArr(o, D.scen.totals[o.k]); o.cur = a;
     o.shown = at(a, t); const b = at(D.cmp.totals[o.k], t);
-    o.val.textContent = fmt(o.f.fmt, o.shown); o.vs.textContent = `${D.cmp.name}: ${fmt(o.f.fmt, b)}`;
-    if (o.k === 'profit_m') o.val.classList.toggle('bad', o.shown !== null && o.shown < 0);
+    o.val.textContent = fmt(o.f.fmt, o.shown); o.vs.textContent = `${D.cmp.name}: ${fmt(o.k === 'profit_m' ? 'pl' : o.f.fmt, b)}`;
+    if (o.k === 'profit_m') o.lab.textContent = o.shown !== null && o.shown < -0.05 ? 'Loss after income' : o.f.label;   // the sign is in the words
+    if (o.k === 'profit_m') { o.val.classList.toggle('bad', o.shown !== null && o.shown < 0); o.val.classList.toggle('good', o.shown !== null && o.shown >= 0.05); }
     if (o.k === 'cet1') { o.val.classList.toggle('bad', o.shown !== null && o.shown < D.buffer); o.sp.draw(a, D.cmp.totals.cet1, t); }
   });
   const pct = (t / N * 100) + '%';
@@ -377,7 +381,7 @@ function onData(nd) {
     D = nd; N = D.quarters.length - 1; started = true;
     document.documentElement.style.setProperty('--h', D.height + 'px');
     send('streamlit:setFrameHeight', { height: D.height });
-    if (!D.metrics[S.metric]) S.metric = 'loss_rate';
+    if (!D.metrics[S.metric]) S.metric = S.metric === 'loss_m' ? 'pl_m' : 'loss_rate';
     buildTop(); syncTop(); buildMaps(); buildSides(); buildTicks(); setPlay(false); render(performance.now());
     requestAnimationFrame(() => document.body.classList.add('ready'));
     if (firstVisit) setTimeout(() => { S.t = 0; setPlay(true); last = performance.now(); }, 700);

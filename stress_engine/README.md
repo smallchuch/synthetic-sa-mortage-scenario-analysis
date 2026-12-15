@@ -229,26 +229,35 @@ stay as they were. Three tabs:
   Baseline at the same quarter**, purple = better than that, red = worse, for
   every metric (higher loss is red, higher house prices are purple). The red and
   purple reaches are fixed over Best and Worst, so a colour means the same thing
-  whichever scenario is on screen (`map_view._scale`).
+  whichever scenario is on screen (`map_view._scale`). **P&L $** is the one
+  measure that is not credit loss alone: each area's income (the profit rate on
+  its performing balance, the engine's own capital-path rule) minus its loss, so
+  the areas add up to the book's profit after losses. It is centred on
+  break-even (white) and reads "profit" or "loss"; set Profit to 0 in Capital
+  to see losses only.
 * **Controls**: the scenario set-up (component: `dashboard/curve_editor`). Four
   scenario pills: **Best** and **Worst** (= SEVERE) are the tails, **Baseline**
   the central case, and **Rate shock** the special case: inflation returns on
   top of today's already-high rates, the RBA adds 2.5 points within 9 months and
   holds them for two years with no rescue cuts, prices slide 20%, unemployment
   creeps to 6.5% (shaped on 1989-90 and 2022-23). It isolates repayment stress.
-  The scenario draws the cash rate, house price and unemployment curves; grab any
-  curve and pull to reshape it (nearby quarters bend with it, Shift moves one
-  quarter). Best, Baseline and Worst stay as reference lines with a shaded
+  The scenario draws the cash rate, house price and unemployment curves, each
+  with one handle per year. A handle drags up and down (the value) and left and
+  right (when it happens), but never past its neighbours, so the curve cannot
+  fold back. The curve runs through the handles as a monotone cubic (no
+  overshoot) and is sampled at every quarter for the engine. For a preset, each
+  handle sits on the quarter of its year that best fits the preset path. Best, Baseline and Worst stay as reference lines with a shaded
   Best-to-Worst band. Let go and the engine reruns; the outcome row (profit after
   losses at a yearly rate with a break-even line, loss so far, CET1 against the
   buffer and minimum, defaults per quarter) blends to the new numbers.
   `dashboard/curves.py` turns a dragged curve into `PathSpec.keypoints` at every
   quarter, so the engine runs exactly the curve on screen. Best and Rate shock
   live in `curves.py`, not the preset file, so Stage 1-4 outputs are unchanged.
-* **Breaking point**: a reverse stress test on the scenario on screen. Every path
-  is blended from Baseline (0x) to the scenario (1x) and on to 2x
-  (`scenarios.blend`), nine engine runs, and the CET1 low point is plotted
-  against the buffer and minimum lines with the crossing points marked.
+* **Sheet**: the map's numbers as a scrollable heatmap table (component:
+  `dashboard/sheet_view`): every SA2 by every quarter for any map measure, the
+  scenario on screen or the comparison, coloured exactly as the map colours it.
+  Click a quarter to sort by it. The reverse stress test (`challenge.py`) stays
+  on the command line.
 
 There are no confidence bands: Best, Baseline and Worst are fixed stories, and a
 band would need a stochastic scenario generator (Monte Carlo), which the project
