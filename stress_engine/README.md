@@ -8,7 +8,7 @@ This folder will hold the scenario stress engine, built one stage at a time:
 | 2. PD (built, placeholder) | `pd_model.py` + `pd_config.json`: quarterly PD per loan along each scenario path, swappable model | Which borrowers stop paying when repayments rise or income falls? |
 | 3. LGD and EAD (built, placeholder) | `lgd_ead.py` + `lgd_ead_config.json`: EAD and LGD per loan per quarter, cure-or-sale LGD on the SA2 house-price path, LMI and guarantee recoveries, swappable models | If they default, how much do we lose? |
 | 4. Expected loss and capital view (built) | `expected_loss.py` + `el_capital_config.json`: EL = PD x EAD x LGD per loan-quarter, by segment and SA2 (rolled up to SA4), BASE-to-stress attribution, IRB risk weights and the CET1 ratio path | How big is the hit, where is it concentrated, and can the capital take it? |
-| 5. Reporting and challenge | tables, maps (via `mapping/`), sensitivity and back-testing notes | Would a risk committee believe it? |
+| 5. Reporting and challenge (built) | `../dashboard/app.py` (sliders -> quarterly losses, defaults, RWA, CET1, segments, SA2 map, attribution) and `challenge.py` (sensitivities, reverse stress test, breach frontier) | Would a risk committee believe it? |
 
 Every loan carries an ABS SA2 code (`v_loan_book.sa2_code`) and every scenario has
 a path per SA2 (`scenario_sa2_paths`), so each stage works at SA2 level and rolls
@@ -209,3 +209,79 @@ Command line: `python stress_engine/expected_loss.py --out output/el` (about 20 
 all seven scenarios) prints the headline, loss rate and CET1 paths, the SEVERE attribution,
 segment and SA4 tables, the SA2 concentration and the capital sensitivity grid, and writes CSVs
 (`el_by_sa2.csv` is ready for a Stage 5 map).
+
+## Stage 5: reporting and challenge
+
+### The dashboard (`dashboard/app.py`)
+
+    streamlit run dashboard/app.py
+
+Sidebar: pick a preset as the starting point and a scenario to compare against,
+then move the sliders for the cash rate, house prices and unemployment (peak,
+quarters to peak, recovery speed) and the capital settings (starting CET1,
+`pit_weight`, profit). The page shows:
+
+* **Headline**: 12-quarter net loss, loss rate, share of loans defaulting, LGD and
+  the CET1 trough, each against the comparison, plus a warning when CET1 crosses
+  the buffer line or the minimum, and the `scenarios.check` plausibility notes.
+* **Over time**: the three macro paths, then the cumulative loss rate, defaults
+  per quarter, the CET1 ratio against the 9.25% and 4.5% lines, and the change in
+  RWA, all quarter by quarter.
+* **Where the loss sits**: concentration by segment and a map of loss rate by SA2.
+* **Why it moved**: the Shapley PD / EAD / LGD split against the comparison.
+* **Challenge**: the four tests below, on demand.
+
+It adds no modelling. `Setup` is built once (about 1 second for 50,000 loans);
+each new scenario is one `Setup.run_paths` (about 2-3 seconds) and is cached, and
+capital sliders reuse the cached loss result. A slider left where the preset put
+it keeps the preset's own path, so SEVERE's hike-then-cut cash rate survives
+until you move a cash-rate slider.
+
+### Challenge (`challenge.py`)
+
+    python stress_engine/challenge.py --out output/challenge
+
+| Test | Question | How |
+|---|---|---|
+| `macro_sensitivity` | Which shock drives the loss? | BASE with one SEVERE path switched on at a time, then all together; the gap between "all together" and "sum of single shocks" is the interaction |
+| `assumption_sensitivity` | Which assumption matters most? | SEVERE rerun with one PD, LGD or capital setting flexed (a tornado); PD coefficient flexes re-solve the intercept so today's PD is unchanged |
+| `reverse_stress` | How bad before capital breaks? | bisection on the BASE -> SEVERE severity dial until the CET1 trough touches the buffer line and the minimum |
+| `breach_grid` | Where is the breaking frontier? | CET1 trough over unemployment peak x house-price fall |
+
+Results on the fake 161-SA2 test geography, 50,000 loans (placeholder models):
+
+* **Shocks compound.** Alone, the SEVERE house-price path adds $67m of loss, the
+  unemployment path $12m and the cash rate $1m: $80m together. All three at
+  once add $277m, 3.5 times the sum. This is the double trigger: a borrower who
+  loses income and is in negative equity cannot sell their way out.
+* **What matters most** (change in SEVERE CET1 trough): unemployment PD
+  sensitivity x2 -5.2pp, negative-equity terms x2 -4.9pp, LMI paying 50% of
+  claims -4.0pp, fully point-in-time risk weights -1.7pp, forced-sale discount
+  +10pp -1.3pp, 8-quarter workout -0.8pp. Profit of 1% a year adds +5.7pp.
+* **PD level x1.5 *raises* the trough** (+0.3pp) although losses rise. Starting
+  capital is 11% of starting RWA, and a higher PD raises starting RWA, so the bank
+  starts with more capital dollars. Ratios can hide this: always look at both.
+* **Reverse stress test**: CET1 touches the 9.25% buffer line at 0.41 x SEVERE
+  (unemployment 7.0%, prices -16%) and the 4.5% minimum at 0.91 x SEVERE
+  (unemployment 9.5%, prices -32%).
+* **Breach frontier**: with prices flat, CET1 stays above the buffer until
+  unemployment passes about 9%; with prices -30%, it is below the buffer at any
+  unemployment level in the grid.
+
+### Honest limits (say these before an interviewer does)
+
+* Every model is a **placeholder** with judgement-call coefficients. The challenge
+  results rank which judgement calls matter; they do not validate any of them.
+* **No back-test**: the book is synthetic, so there are no observed defaults or
+  losses to compare against. On real data, back-test PD and LGD against a past
+  downturn (for Australia, the early 1990s for unemployment; 2017-19 Sydney and
+  Melbourne price falls) before believing a stress number.
+* **One scenario at a time, no probabilities**: a deterministic stress says how
+  bad a chosen story is, not how likely it is (that would need Monte Carlo,
+  skipped by choice).
+* **No feedback loops**: no second-round effects (forced sales pushing prices
+  further down), no management actions (repricing, tighter lending, raising
+  capital), no new lending, a static balance sheet, and profit is a flat rate.
+* **Mortgage book alone**: CET1 here is the mortgage book's share of capital, not
+  a bank; other portfolios, operational risk and market risk are left out.
+* The SA2 geography and drivers are synthetic unless real inputs are supplied.

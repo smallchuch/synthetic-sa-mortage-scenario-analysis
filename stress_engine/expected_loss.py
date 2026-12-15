@@ -161,7 +161,7 @@ def risk_weights(f: pd.DataFrame, s: CapitalSettings, pd_today_q: pd.Series,
     mult = np.where(oo_pi, s.rw_multiplier["owner_occupier_pi"], s.rw_multiplier["other"])
     rw = np.maximum(k * 12.5 * mult, s.rw_floor)
     exposure = f.balance.to_numpy() + s.redraw_ccf * f.redraw_available.to_numpy()
-    alive = f.survival.to_numpy() / (1 - f.pd_q.to_numpy())               # performing at the START of the quarter
+    alive = f.survival.to_numpy() + f.default_in_q.to_numpy()          # performing at the START of the quarter (safe if pd_q = 1)
     return pd.DataFrame({"pd_irb": pd_irb, "lgd_irb": lgd_irb, "k": k, "risk_weight": rw,
                          "irb_exposure": exposure, "expected_rwa": alive * exposure * rw * s.scaling_factor},
                         index=f.index)
@@ -173,7 +173,7 @@ def capital_path(f: pd.DataFrame, s: CapitalSettings, starting_rwa: float, prote
     g = f.groupby("quarter")
     out = pd.DataFrame({
         "rwa": g.expected_rwa.sum(),
-        "performing_balance": g.apply(lambda x: (x.survival / (1 - x.pd_q) * x.balance).sum(), include_groups=False),
+        "performing_balance": g.apply(lambda x: ((x.survival + x.default_in_q) * x.balance).sum(), include_groups=False),
         "el": g[f"el_{protection}"].sum(),
     }).reset_index()
     out["profit"] = out.performing_balance * s.pre_provision_profit_rate_pa / 4
@@ -233,7 +233,7 @@ class Setup:
         flat = sc.build_paths(pdm.NO_CHANGE, anchors, horizon=1)
         r0 = le.run_paths(book, areas, flat, sc.to_sa2(flat, areas, anchors), anchors, pd_model, ead_model, lgd_model)
         f0 = _with_static(r0.loan_quarter, book)
-        f0["balance"], f0["survival"], f0["pd_q"] = f0.current_balance, 1.0, 0.0
+        f0["balance"], f0["survival"], f0["pd_q"], f0["default_in_q"] = f0.current_balance, 1.0, 0.0, 0.0
         lgd_today = pd.Series(f0.lgd_gross.to_numpy(), index=f0.loan_id.to_numpy())
         rw0 = risk_weights(f0, replace(s, pit_weight=0.0), pd_today_q, lgd_today)
         return cls(book, areas, anchors, pd_model, ead_model, lgd_model, s, protection, pd_today_q, lgd_today,
