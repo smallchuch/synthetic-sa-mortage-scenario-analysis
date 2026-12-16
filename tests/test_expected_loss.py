@@ -101,3 +101,34 @@ def test_segments_and_sa2(setup):
     assert sa2["el_net_$m"].sum() == pytest.approx(res["SEVERE"].loan_quarter.el_net.sum() / 1e6)
     lvr = el.by_segment(res["SEVERE"], "lvr_band_today", book, areas)
     assert lvr.loss_rate_net.iloc[-1] > lvr.loss_rate_net.iloc[0]   # 90%+ loses more than <60%
+
+
+def _toy_capital(el_by_q, profit_rate=0.04, rwa=None, **kw):
+    """capital_path on a hand-made one-loan table: balance 100, losses per quarter as given."""
+    n = len(el_by_q)
+    f = pd.DataFrame({"quarter": range(1, n + 1), "survival": 1.0, "default_in_q": 0.0, "balance": 100.0,
+                      "expected_rwa": rwa or [100.0] * n, "el_net": el_by_q})
+    s = el.CapitalSettings(starting_cet1_ratio=0.10, pre_provision_profit_rate_pa=profit_rate, **kw)
+    return el.capital_path(f, s, starting_rwa=100.0).iloc[1:].reset_index(drop=True)
+
+
+def test_tax_on_profit_after_losses_with_losses_carried_forward():
+    # profit 1.0 a quarter; losses 0, 3, 0, 0 -> pre-tax 1, -2, 1, 1
+    c = _toy_capital([0.0, 3.0, 0.0, 0.0], tax_rate=0.3)
+    assert c.tax.tolist() == pytest.approx([0.3, 0.0, 0.0, 0.0])        # the -2 is used up by the next two quarters
+    c = _toy_capital([0.0, 3.0, 0.0, 0.0, 0.0], tax_rate=0.3)
+    assert c.tax.iloc[-1] == pytest.approx(0.3)                         # taxed again once the loss is used
+    assert _toy_capital([0.0, 3.0], tax_rate=0.0).tax.sum() == 0.0      # engine default: no tax
+
+
+def test_no_payout_through_a_stress_and_for_a_year_after():
+    # a loss in quarter 3 pushes the ratio below the start; profit then rebuilds it
+    c = _toy_capital([0.0, 0.0, 3.0] + [0.0] * 9, pay_out_above_start=True, payout_lock_quarters=4)
+    below = c.cet1_ratio < 0.10 - 1e-9
+    assert c.dividends.iloc[:2].gt(0).all()                              # normal times: surplus paid out
+    first_back = int(np.argmax(~below.to_numpy() & (np.arange(len(c)) > 2)))
+    assert c.dividends.iloc[2:first_back + 4].eq(0).all()                # nothing while below, nor for 4 quarters after
+    assert c.dividends.iloc[first_back + 4:].gt(0).any()                 # then the surplus is released
+    assert c.cet1_ratio.iloc[-1] == pytest.approx(0.10)
+    unlocked = _toy_capital([0.0, 0.0, 3.0] + [0.0] * 9, pay_out_above_start=True, payout_lock_quarters=0)
+    assert unlocked.dividends.iloc[first_back + 1:first_back + 4].gt(0).any()

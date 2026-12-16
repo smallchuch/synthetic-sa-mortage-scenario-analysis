@@ -220,11 +220,21 @@ segment and SA4 tables, the SA2 concentration and the capital sensitivity grid, 
 (starting CET1, `pit_weight`, profit before losses). Explanations sit in hover
 tooltips. The dashboard runs **5 years (20 quarters)** by building its `Setup`
 with `horizon_quarters=20`, and assumes the book earns **1.0% a year before
-credit losses** (`DASH_PROFIT`); the engine default (0), presets and Stages 1-4
-stay as they were. Three tabs:
+credit losses and tax** (`DASH_PROFIT`), taxed at **30%** after losses
+(`DASH_TAX`, `CapitalSettings.tax_rate`; a loss is carried forward, no tax
+credit). Capital above the starting ratio is paid out, but **no payout while the
+ratio is below where it started, in a quarter with an after-tax loss, or for 4
+quarters after it gets back** (`payout_lock_quarters`), so nothing leaves the
+bank through a stress. The engine defaults (no profit, no tax, no payout),
+presets and Stages 1-4 stay as they were. A quiet "Synthetic data · placeholder
+models" line under the eyebrow carries the full disclosure on hover. Three tabs:
 
 * **Map**: the SA2 choropleth plays quarter by quarter with the macro paths and
-  portfolio totals beside it, led by profit after losses (component:
+  portfolio totals beside it, led by the **capital low point** so far, with its
+  quarter and the $ distance from the buffer (the ratio at the end is back at
+  the start in every scenario, so the end value says nothing). Loss per default
+  shows the LGD before insurance beneath it and, on hover, the cure / forced
+  sale / mortgage insurance split. Profit is labelled pre-tax (component:
   `dashboard/stress_map`). Colours are red-amber-green (the green leans blue so
   red-green colour-blind readers still see a light/dark difference). A toggle by
   the legend sets what cream means. **vs Baseline** (default): cream = a typical
@@ -252,16 +262,17 @@ stay as they were. Three tabs:
   fold back. The curve runs through the handles as a monotone cubic (no
   overshoot) and is sampled at every quarter for the engine. For a preset, each
   handle sits on the quarter of its year that best fits the preset path. Best, Baseline and Worst stay as reference lines with a shaded
-  Best-to-Worst band. Let go and the engine reruns; the outcome row (profit after
-  losses at a yearly rate with a break-even line, loss so far, CET1 against the
-  buffer and minimum, defaults per quarter) blends to the new numbers.
+  Best-to-Worst band. Let go and the engine reruns; the outcome row (pre-tax
+  profit rate, % a year, with a break-even line; loss so far; CET1 against the
+  buffer and minimum, headed by its low point; defaults per quarter) blends to
+  the new numbers. Every header names its quarter.
   `dashboard/curves.py` turns a dragged curve into `PathSpec.keypoints` at every
   quarter, so the engine runs exactly the curve on screen. Best and Rate shock
   live in `curves.py`, not the preset file, so Stage 1-4 outputs are unchanged.
 * **Sheet**: the map's numbers as a scrollable heatmap table (component:
   `dashboard/sheet_view`): every SA2 by every quarter for any map measure, the
   scenario on screen or the comparison, coloured exactly as the map colours it.
-  Click a quarter to sort by it. It has the same vs Baseline / vs rest of SA toggle. The reverse stress test (`challenge.py`) stays
+  Opens with the worst area first at the last quarter; click a quarter to sort by it. The unit sits by "SA2". It has the same vs Baseline / vs rest of SA toggle. The reverse stress test (`challenge.py`) stays
   on the command line.
 
 There are no confidence bands: Best, Baseline and Worst are fixed stories, and a

@@ -22,6 +22,8 @@
     "minimum_ratio": 0.045,
     "pre_provision_profit_rate_pa": 0.0,
     "pay_out_above_start": false,
+    "payout_lock_quarters": 4,
+    "tax_rate": 0.0,
     "_why": {
       "asset_correlation": "APS 113 Attachment A sets R = 0.15 for residential mortgages. R says how much borrowers' defaults move together with one common economic factor. Mortgages get a fixed, fairly high R because house prices and unemployment hit everyone at once.",
       "confidence": "The Basel formula sizes capital to cover losses in all but the worst 1-in-1,000 years (99.9%).",
@@ -37,7 +39,9 @@
       "buffer_floor_ratio": "Where restrictions on dividends and bonuses start: 4.5% CET1 minimum + 3.75% capital conservation buffer for IRB banks + 1% countercyclical buffer (APRA's default setting). The four major banks carry 1% more (D-SIB buffer), not included. Falling into the buffer is not failure, but it is what a stress test is mainly watched for.",
       "minimum_ratio": "APS 110 minimum CET1 ratio of 4.5% of risk-weighted assets.",
       "pre_provision_profit_rate_pa": "Profit the book earns before credit losses, per year, as a share of performing balance. It offsets losses in a real stress test. 0 shows the credit loss alone, which is the clean answer to 'how much capital does this stress eat'. A mortgage book's margin after costs is roughly 0.8-1.2% a year: set it there to see the fuller picture.",
-      "pay_out_above_start": "What happens to profit the book does not need. false = every dollar is retained, so with profit switched on the capital ratio drifts upward year after year, which no bank does. true = capital above the starting ratio is paid out as dividends each quarter, so profit only rebuilds capital once losses have dragged the ratio below where it started (a bank managing to a target ratio; APRA's conservation buffer also restricts payouts below the buffer line). Off by default so Stage 4 and challenge results are unchanged; the dashboard turns it on with profit at 1% a year."
+      "pay_out_above_start": "What happens to profit the book does not need. false = every dollar is retained, so with profit switched on the capital ratio drifts upward year after year, which no bank does. true = the bank manages to its starting ratio: capital above it is paid out (dividends or buybacks) each quarter, but nothing is paid in a quarter with an after-tax loss, while the ratio is below the starting ratio, or for payout_lock_quarters quarters after it was last below it. That keeps every dollar inside the bank through a stress (APRA's conservation buffer restricts payouts below the buffer line; boards cut dividends well before that). Off by default so Stage 4 and challenge results are unchanged; the dashboard turns it on with profit at 1% a year and tax at 30%.",
+      "payout_lock_quarters": "How many quarters the ratio must stay back at the starting level before payouts resume, when pay_out_above_start is on. 4 (a year) is a judgement: a board waits for a full year of recovered results before restoring dividends or buying back shares.",
+      "tax_rate": "Company tax on profit after credit losses, charged in the capital path. A loss-making quarter pays none and its loss is carried forward against later profit; no tax credit is booked, because APRA deducts deferred tax assets from CET1. 0 here keeps Stage 4 and challenge results unchanged; the dashboard uses 30%, the Australian company tax rate for large companies."
     }
   }
 }

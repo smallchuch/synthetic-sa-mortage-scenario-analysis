@@ -300,7 +300,10 @@ function drawPanel(st) {
     if (s.mine[q] !== null) el('circle', { class: 'dot', cx: g.X(q), cy: g.Y(s.mine[q]), r: 4.2 }, svg);
   }
   const qq = q === null ? N : q;
-  st.v.textContent = fmt(p.fmt, s.mine[qq]) + (q === null ? '' : ` · ${D.quarters[q]}`);
+  if (q === null && p.low) {   // capital: the header is the low point, not the end value
+    let lq = 0; s.mine.forEach((v, i) => { if (v !== null && v < s.mine[lq]) lq = i; });
+    st.v.textContent = `low ${fmt(p.fmt, s.mine[lq])} · ${D.quarters[lq]}`;
+  } else st.v.textContent = fmt(p.fmt, s.mine[qq]) + ` · ${D.quarters[qq]}`;
 }
 function tipRows() {
   if (hoverQ === null || !tipFor) return;

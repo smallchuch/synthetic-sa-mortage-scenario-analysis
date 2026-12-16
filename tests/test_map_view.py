@@ -105,6 +105,17 @@ def test_profit_total_is_margin_minus_loss(run):
     assert np.isclose(fr["totals"]["profit_m"][-1], (c.profit.sum() - c.el.sum()) / 1e6, atol=1e-4)
 
 
+def test_capital_headline_is_the_low_point(run):
+    _, res, fr = run
+    t, c = fr["totals"], res.capital.sort_values("quarter").reset_index(drop=True)
+    assert t["cet1_path"] == pytest.approx(c.cet1_ratio.tolist(), abs=1e-5)
+    assert t["cet1"] == pytest.approx(c.cet1_ratio.cummin().tolist(), abs=1e-5)   # running minimum
+    assert all(c.cet1_ratio[q] == pytest.approx(v, abs=1e-5) for q, v in zip(t["cet1_low_q"], t["cet1"]))
+    assert next(iter(map_view.TOTALS)) == "cet1"                                # the big number on the map
+    lgd = t["lgd"][-1]
+    assert t["lgd_gross"][-1] >= lgd and 0 <= t["sale_share"][-1] <= 1 and t["protection_m"][-1] >= 0
+
+
 def test_five_year_horizon_runs_through_engine_and_map(run):
     """The dashboard asks for 20 quarters through the engine's own horizon setting, with no engine change."""
     from dataclasses import replace

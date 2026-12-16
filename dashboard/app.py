@@ -56,7 +56,8 @@ from stress_engine import scenarios as sc  # noqa: E402
 
 DB = os.environ.get("SA_MORTGAGE_DB", os.path.join(ROOT, "output", "sa_mortgages.sqlite"))
 HORIZON = 20  # quarters shown on the dashboard (5 years). The engine default stays 12.
-DASH_PROFIT = 0.01  # profit before credit losses, a year, on performing lending. Engine default stays 0.
+DASH_PROFIT = 0.01  # profit before credit losses and tax, a year, on performing lending. Engine default stays 0.
+DASH_TAX = 0.30     # company tax on profit after losses, in the capital path. Engine default stays 0.
 SHORT = {"BEST": "Best", "BASE": "Baseline", "SHOCK": "Rate shock", "SEVERE": "Worst"}
 BEST, CURVES = cv.BEST, cv.CURVES
 REFS = {"best": "BEST", "base": "BASE", "worst": "SEVERE"}
@@ -121,7 +122,9 @@ PRESETS = {"BEST": BEST, "BASE": cfg.presets["BASE"], "SHOCK": cv.SHOCK, "SEVERE
 presets = list(PRESETS)
 # Dashboard capital view: 1% profit a year, and capital above the starting ratio paid out as dividends
 # (otherwise retained profit lifts the ratio for ever). Engine defaults: 0 and off.
-s0 = replace(setup.capital_settings, pre_provision_profit_rate_pa=DASH_PROFIT, pay_out_above_start=True)
+# Payouts stop while the ratio is below the start, and for a year after (CapitalSettings.payout_lock_quarters).
+s0 = replace(setup.capital_settings, pre_provision_profit_rate_pa=DASH_PROFIT, pay_out_above_start=True,
+             tax_rate=DASH_TAX)
 
 
 def display_path(scenario: sc.Scenario) -> dict[str, list[float]]:
@@ -210,7 +213,17 @@ if _val and _val.get("token") == token and _val.get("n", 0) != st.session_state.
 # Header: Scenario 1 vs Scenario 2 at the top right, then Capital (shared by every tab)
 # ----------------------------------------------------------------------------
 c_eb, c_x, c_vs, c_y, c_adj = st.columns([4.6, 1.9, 0.3, 1.9, 1.0], vertical_alignment="center")
-c_eb.markdown('<p class="eyebrow">SA mortgage book · stress test · 5 years</p>', unsafe_allow_html=True)
+_n_loans, _bal = len(setup.book), float(setup.book.current_balance.sum())
+_disclose = (f"Illustrative only. Synthetic book: {_n_loans:,} made-up loans, ${_bal / 1e9:.1f}bn, as at "
+             f"{th.as_at(setup.anchors.as_of)}, generated from a fixed seed. Area prices, unemployment and "
+             "sensitivities are invented, so the map shows where the assumptions put the risk, not where it is. "
+             "PD, EAD and LGD are hand-set placeholder models, not fitted to data. Static book: no new lending, "
+             "prepayment or provisions. Profit is a flat margin before losses and tax; capital is after "
+             f"{DASH_TAX:.0%} tax, with no dividends while capital is below where it started.")
+c_eb.markdown('<p class="eyebrow">SA mortgage book · stress test · 5 years</p>'
+              f'<p class="disclose-line"><span class="disclose" data-tip="{_disclose.replace("$", "&#36;")}">'
+              'Synthetic data · placeholder models <i>i</i></span></p>',
+              unsafe_allow_html=True)
 _pick_help = ("Best and Worst are the two tails, Baseline the central case. Rate shock: " + cv.SHOCK.description
               + " Custom: your own curves, made on the Controls tab (drag a handle or use Advanced).")
 for col, s_ in ((c_x, "X"), (c_y, "Y")):
@@ -238,14 +251,15 @@ with c_adj.popover("Capital ●" if custom_capital else "Capital", width="stretc
                    "and use the arrow keys for exact steps.")
     st.slider("Risk weights follow the scenario", 0.0, 1.0, step=0.01, key="pit",
               help="0 = risk weights stay at today's level; 1 = they rise fully with stressed PDs (pit_weight).")
-    st.slider("Profit before losses (% a year)", 0.0, 2.0, step=0.05, key="ppp",
-              help="The book's margin after funding and running costs, before credit losses, as a % of performing "
-                   "lending a year. Real mortgage books earn roughly 0.8-1.2%. It adds to profit and rebuilds capital "
-                   "every quarter; 0 shows the credit loss alone.")
+    st.slider("Profit before losses and tax (% a year)", 0.0, 2.0, step=0.05, key="ppp",
+              help="The book's margin after funding and running costs, before credit losses and tax, as a % of "
+                   f"performing lending a year. Real mortgage books earn roughly 0.8-1.2%. Flat: it does not move "
+                   f"with the cash rate. After losses it is taxed at {DASH_TAX:.0%} and the rest rebuilds capital; "
+                   "0 shows the credit loss alone.")
     st.button("Reset", on_click=reset_capital, width="stretch")
 
 cap = {"starting_cet1_ratio": st.session_state.cet1 / 100, "pit_weight": st.session_state.pit,
-       "pre_provision_profit_rate_pa": st.session_state.ppp / 100, "pay_out_above_start": True}
+       "pre_provision_profit_rate_pa": st.session_state.ppp / 100, "pay_out_above_start": True, "tax_rate": DASH_TAX}
 cap_json = json.dumps(cap, sort_keys=True)
 
 
@@ -308,21 +322,24 @@ with tab_time:
                "step": c[6], "preset": preset_curves[v], "mine": mine_curves[v], "other": other_curves[v],
                **{k: ref_curves[k][v] for k in REFS}} for v, c in CURVES.items()]
     out_meta = [
-        ("profit", "Profit after losses", "pct2", "What the book earns in each quarter, at a yearly rate, as a share "
-         "of today's lending: the margin before losses (Capital settings, 1% a year by default) minus that quarter's "
-         "credit losses. A loan book makes money in normal times; only a deep stress pushes it below zero.",
+        ("profit", "Profit rate, % a year", "pct2", "Pre-tax, this quarter only: what the book earns in the quarter "
+         "after that quarter's credit losses, at a yearly rate, as a share of today's lending. The margin is 1% a year "
+         "of performing lending (Capital settings), so it starts below 1% as loans repay. Not the same as the Map's "
+         "Pre-tax profit so far, which is a running total in $.",
          [{"v": 0.0, "label": "Break-even", "color": "#8a8a8a"}], False),
         ("loss", "Loss so far", "pct2", "Running total of money lost, after mortgage insurance and the sale of the "
          "home, as a share of today's lending.", [], True),
         ("cet1", "Capital ratio", "pct1", "CET1: the bank's own capital over its risk-weighted lending. Below the "
-         "buffer line dividends and bonuses stop; below the minimum the regulator steps in. Profit that would lift "
-         "the ratio above where it started is paid out as dividends, so profit only rebuilds capital after losses.",
+         "buffer line dividends and bonuses are restricted; below the minimum the regulator steps in. Capital above "
+         "the starting ratio is paid out, but nothing is paid while the ratio is below where it started or for a "
+         "year after it gets back. Profit is taxed at 30% first. The header shows the low point.",
          [{"v": s.buffer_floor_ratio, "label": "Buffer", "color": "#b67e00"},
           {"v": s.minimum_ratio, "label": "Minimum", "color": "#b8432f"}], False),
         ("defaults", "Defaults each quarter", "pct2", "Share of all loans expected to fall 90+ days behind in the "
          "quarter.", [], True),
     ]
     panels += [{"key": k, "kind": "out", "label": lbl, "tip": tip, "fmt": f, "hlines": hl, "zero": z,
+                "low": k == "cet1",
                 "mine": mine_out[k], "other": other_out[k], **{r: ref_out[r][k] for r in REFS}}
                for k, lbl, f, tip, hl, z in out_meta]
     base_name = SHORT[st.session_state[f"base_{side}"]]
