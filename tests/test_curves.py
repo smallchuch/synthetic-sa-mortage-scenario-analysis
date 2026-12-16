@@ -86,8 +86,8 @@ def test_a_typed_value_counts_however_small(cfg):
     base = c.presets["BASE"]
     drawn = {v: vals[1:] for v, vals in cv.display_path(base, a).items()}
     drawn["cash_rate"][7] += 0.01            # well under the 0.05 drag step
-    s = cv.reshape(base, drawn, a, name="Custom Y")
-    assert s.scenario_id == "CUSTOM" and s.name == "Custom Y"
+    s = cv.reshape(base, drawn, a, name="Custom")
+    assert s.scenario_id == "CUSTOM" and s.name == "Custom"
     assert cv.display_path(s, a)["cash_rate"][8] == pytest.approx(drawn["cash_rate"][7], abs=1e-6)
 
 
