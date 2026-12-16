@@ -219,7 +219,7 @@ let maps = [];
 const roleData = role => role === 'scen' ? D.scen : D.cmp;
 function buildMaps() {
   const box = document.getElementById('maps'); box.innerHTML = ''; maps = [];
-  (S.split ? ['cmp', 'scen'] : ['scen']).forEach(role => {
+  (S.split ? ['scen', 'cmp'] : ['scen']).forEach(role => {   // X on the left, Y on the right
     const w = el('div', { class: 'mapwrap' });
     const hd = el('div', { class: 'hd' }, `<div class="nm ${role === 'scen' ? 's' : ''}"></div><div class="big"></div>`);
     w.appendChild(hd);

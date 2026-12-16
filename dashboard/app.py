@@ -1,15 +1,20 @@
 """Stress-testing dashboard for the synthetic SA mortgage book (Stage 5: reporting).
 
+Top right: Scenario 1 vs Scenario 2. Each picks Best, Baseline, Rate shock, Worst or Custom, so
+any two scenarios, including two of your own, can be compared. Capital settings sit next to them and
+apply to both sides.
+
 Three tabs:
 
-* Map: the SA2 map. Press play and watch losses, defaults, LGD, EAD or LVR
-  spread across South Australia quarter by quarter.
-* Controls: the scenario set-up. Pick one of four scenarios (Best, Baseline,
-  Rate shock, Worst); it draws the cash rate, house price and unemployment
-  curves. Each curve has one handle per year that drags up, down, left or
-  right (never past its neighbours). Best, Baseline and Worst stay on every
-  chart as reference lines, and the outcome row (profit, loss, capital,
-  defaults) reruns when a handle is let go.
+* Map: the SA2 map of X. Press play and watch losses, defaults, LGD, EAD or LVR spread
+  across South Australia quarter by quarter. Side by side puts Scenario 1 (left) next to Scenario 2 (right).
+* Controls: one side's cash rate, house price and unemployment curves (pills pick Scenario 1 or 2).
+  Each curve has one handle per year that drags up, down, left or right (never past its
+  neighbours), and an Advanced view to type each handle's value and quarter, or fix one
+  value for all five years. Editing a preset turns that scenario into Custom; picking Custom
+  again later brings those curves back. The other side stays on every chart as a dark line,
+  with Best, Baseline and Worst as references, and the outcome row (profit, loss, capital,
+  defaults) reruns for both.
 * Sheet: the map's numbers as a heatmap table, every SA2 by every quarter,
   for any map measure, coloured exactly as the map colours it.
 
@@ -124,14 +129,42 @@ def display_path(scenario: sc.Scenario) -> dict[str, list[float]]:
 
 
 # ----------------------------------------------------------------------------
-# Scenario state: a preset, optionally reshaped by dragging its curves
+# Scenario state: two sides, Scenario 1 (key X) and Scenario 2 (key Y), compared on every tab
 # ----------------------------------------------------------------------------
-def on_preset():
-    if st.session_state.preset is None:  # clicking the active pill deselects it: keep the last one
-        st.session_state.preset = st.session_state.last_preset
-    st.session_state.last_preset = st.session_state.preset
-    st.session_state.round += 1          # new token: the curve editor adopts the preset's curves
-    st.session_state.drawn = None
+# Each side picks Best, Baseline, Rate shock, Worst or Custom. Custom is the side's own scenario:
+# a preset (its "base") with curves dragged or typed away from it. Editing a preset's curves turns
+# that side into Custom; picking a preset again puts its curves back, and picking Custom again
+# brings the side's last custom curves back. The Controls tab edits one side at a time.
+SIDES = ("X", "Y")   # internal keys; on screen they are Scenario 1 and Scenario 2
+NUM = {"X": "1", "Y": "2"}
+CUSTOM = "CUSTOM"
+CHOICES = presets + [CUSTOM]
+
+
+def side_name(s_: str) -> str:
+    pick = st.session_state[f"pick_{s_}"]
+    return "Custom" if pick == CUSTOM else SHORT[pick]
+
+
+def on_pick(s_: str):
+    pick = st.session_state[f"pick_{s_}"]
+    if pick is None:
+        st.session_state[f"pick_{s_}"] = pick = st.session_state[f"last_{s_}"]
+    if pick == CUSTOM:
+        if st.session_state[f"saved_{s_}"]:   # the side's last custom curves
+            st.session_state[f"base_{s_}"], st.session_state[f"drawn_{s_}"] = st.session_state[f"saved_{s_}"]
+    else:
+        st.session_state[f"base_{s_}"], st.session_state[f"drawn_{s_}"] = pick, None
+    st.session_state[f"last_{s_}"] = pick
+    st.session_state.side = s_              # the side just picked is the one the Controls tab edits
+    st.session_state.round += 1             # new token: the curve editor adopts the side's curves
+
+
+def on_side():
+    if st.session_state.side is None:       # clicking the active pill deselects it: keep the last one
+        st.session_state.side = st.session_state.last_side
+    st.session_state.last_side = st.session_state.side
+    st.session_state.round += 1
 
 
 def reset_capital():
@@ -140,51 +173,72 @@ def reset_capital():
     st.session_state.ppp = s0.pre_provision_profit_rate_pa * 100
 
 
-if "preset" not in st.session_state:
-    st.session_state.preset = st.session_state.last_preset = "SEVERE"
-    st.session_state.round, st.session_state.drawn, st.session_state.applied = 0, None, 0
-    reset_capital()
-for _k in ["cet1", "pit", "ppp", "last_preset"]:  # keep values alive while the Capital panel is closed
-    st.session_state[_k] = st.session_state[_k]
-token = f"{st.session_state.preset}:{st.session_state.round}"
+if "pick_X" not in st.session_state or st.session_state.get("base_X") not in PRESETS \
+        or st.session_state.get("base_Y") not in PRESETS:   # first run, or state from an older dashboard
+    for s_, p_ in zip(SIDES, ("SEVERE", "BASE")):
+        st.session_state[f"pick_{s_}"] = st.session_state[f"last_{s_}"] = st.session_state[f"base_{s_}"] = p_
+        st.session_state[f"drawn_{s_}"] = st.session_state[f"saved_{s_}"] = None
+    st.session_state.side = st.session_state.last_side = "X"
+    st.session_state.round, st.session_state.applied = 0, 0
+    if "cet1" not in st.session_state:
+        reset_capital()
+for _k in ["cet1", "pit", "ppp", "side", "last_side"] + [f"{a}_{s_}" for a in ("pick", "last") for s_ in SIDES]:
+    st.session_state[_k] = st.session_state[_k]   # keep widget values alive while their panel or tab is closed
+side = st.session_state.side
+other = "Y" if side == "X" else "X"
+token = f"{side}:{st.session_state.round}"
 
-# What the curve editor sent back last (it keeps its own value between reruns).
+
+def side_scenario(s_: str) -> sc.Scenario:
+    """The side's preset, with any edited curve replaced by its quarterly path (PathSpec.keypoints)."""
+    return cv.reshape(PRESETS[st.session_state[f"base_{s_}"]], st.session_state[f"drawn_{s_}"], setup.anchors,
+                      name="Custom")
+
+
+# What the curve editor sent back last (it keeps its own value between reruns). It edits `side`.
 _val = st.session_state.get("curves")
 if _val and _val.get("token") == token and _val.get("n", 0) != st.session_state.applied:
-    st.session_state.drawn, st.session_state.applied = _val["values"], _val["n"]
-
-
-def current_scenario() -> sc.Scenario:
-    """The preset, with any dragged curve replaced by its hand-drawn quarterly path (PathSpec.keypoints)."""
-    return cv.reshape(PRESETS[st.session_state.preset], st.session_state.drawn, setup.anchors)
-
+    st.session_state[f"drawn_{side}"], st.session_state.applied = _val["values"], _val["n"]
+    if side_scenario(side).scenario_id == "CUSTOM":     # an edit makes the side Custom, and is remembered
+        st.session_state[f"pick_{side}"] = st.session_state[f"last_{side}"] = CUSTOM
+        st.session_state[f"saved_{side}"] = (st.session_state[f"base_{side}"], _val["values"])
+    elif st.session_state[f"pick_{side}"] == CUSTOM:    # every curve put back: the side is its preset again
+        st.session_state[f"pick_{side}"] = st.session_state[f"last_{side}"] = st.session_state[f"base_{side}"]
+        st.session_state[f"drawn_{side}"] = st.session_state[f"saved_{side}"] = None
 
 # ----------------------------------------------------------------------------
-# Header and controls (shared by every tab)
+# Header: Scenario 1 vs Scenario 2 at the top right, then Capital (shared by every tab)
 # ----------------------------------------------------------------------------
-if st.session_state.preset not in PRESETS:  # a scenario from an older version of the dashboard
-    st.session_state.preset = st.session_state.last_preset = "SEVERE"
-c_eb, c_vs, c_cmp, c_adj = st.columns([7.2, 0.5, 1.6, 1.1], vertical_alignment="center")
+c_eb, c_x, c_vs, c_y, c_adj = st.columns([4.6, 1.9, 0.3, 1.9, 1.0], vertical_alignment="center")
 c_eb.markdown('<p class="eyebrow">SA mortgage book · stress test · 5 years</p>', unsafe_allow_html=True)
+_pick_help = ("Best and Worst are the two tails, Baseline the central case. Rate shock: " + cv.SHOCK.description
+              + " Custom: your own curves, made on the Controls tab (drag a handle or use Advanced).")
+for col, s_ in ((c_x, "X"), (c_y, "Y")):
+    col.selectbox(f"Scenario {NUM[s_]}", CHOICES, key=f"pick_{s_}", on_change=on_pick, args=(s_,),
+                  format_func=lambda k, s_=s_: f"Scenario {NUM[s_]}: " + ("Custom" if k == CUSTOM else SHORT[k]),
+                  label_visibility="collapsed",
+                  help=("Scenario 1: the one on the map." if s_ == "X" else "Scenario 2: what Scenario 1 is compared with: the map's "
+                        "side-by-side view, the 'vs' numbers and the second line on the Controls tab. ") + " "
+                  + _pick_help)
 c_vs.markdown('<div class="vs-label">vs</div>', unsafe_allow_html=True)
-compare = c_cmp.selectbox("Compare with", presets, index=presets.index("BASE"), format_func=SHORT.get,
-                          label_visibility="collapsed", help="The map's side-by-side view compares against this.")
 tab_map, tab_time, tab_sheet = st.tabs(["Map", "Controls", "Sheet"])
-with tab_time:  # the scenario picker lives on the Controls tab, above the curves it draws
-    st.segmented_control("Scenario", presets, key="preset", on_change=on_preset, format_func=SHORT.get,
+with tab_time:  # which side's curves are on the Controls tab
+    names = {s_: f"Scenario {NUM[s_]}: {side_name(s_)}" for s_ in SIDES}
+    st.segmented_control("Edit", SIDES, key="side", on_change=on_side, format_func=names.get,
                          label_visibility="collapsed",
-                         help="Best and Worst are the two tails, Baseline the central case. Rate shock: "
-                              + cv.SHOCK.description)
-scen = current_scenario()
+                         help="Which scenario's curves to edit. Changing a preset's curves turns that scenario into Custom; "
+                              "the other one stays as the second line on every chart.")
+scen, cmp_scen = side_scenario("X"), side_scenario("Y")
 custom_capital = (abs(st.session_state.cet1 - s0.starting_cet1_ratio * 100) > 1e-9 or abs(st.session_state.pit - s0.pit_weight) > 1e-9
                   or abs(st.session_state.ppp - s0.pre_provision_profit_rate_pa * 100) > 1e-9)
 with c_adj.popover("Capital ●" if custom_capital else "Capital", width="stretch",
-                   help="Bank capital settings. They change the capital ratio, not the losses."):
-    st.slider("Starting capital ratio (%)", 8.0, 14.0, step=0.25, key="cet1",
-              help="CET1 ratio today: the bank's own capital over its risk-weighted lending.")
-    st.slider("Risk weights follow the scenario", 0.0, 1.0, step=0.05, key="pit",
+                   help="Bank capital settings, the same for both scenarios. They change the capital ratio, not the losses."):
+    st.slider("Starting capital ratio (%)", 8.0, 14.0, step=0.05, key="cet1",
+              help="CET1 ratio today: the bank's own capital over its risk-weighted lending. Click the slider "
+                   "and use the arrow keys for exact steps.")
+    st.slider("Risk weights follow the scenario", 0.0, 1.0, step=0.01, key="pit",
               help="0 = risk weights stay at today's level; 1 = they rise fully with stressed PDs (pit_weight).")
-    st.slider("Profit before losses (% a year)", 0.0, 2.0, step=0.1, key="ppp",
+    st.slider("Profit before losses (% a year)", 0.0, 2.0, step=0.05, key="ppp",
               help="The book's margin after funding and running costs, before credit losses, as a % of performing "
                    "lending a year. Real mortgage books earn roughly 0.8-1.2%. It adds to profit and rebuilds capital "
                    "every quarter; 0 shows the credit loss alone.")
@@ -199,13 +253,14 @@ def sj(s_: sc.Scenario) -> str:
     return json.dumps(sc.scenario_to_dict(s_), sort_keys=True)
 
 
-scen_json, cmp_json = sj(scen), sj(PRESETS[compare])
+scen_json, cmp_json = sj(scen), sj(cmp_scen)
 res, paths = get_result(DB, scen_json, cap_json)
 cmp_res, cmp_paths = get_result(DB, cmp_json, cap_json)
 s = replace(s0, **cap)
-scen_label = SHORT.get(scen.scenario_id, scen.name)
-cmp_label = SHORT[compare]
-for w in sc.check(paths):
+scen_label, cmp_label = side_name("X"), side_name("Y")
+if scen_label == cmp_label:
+    scen_label, cmp_label = f"Scenario 1: {scen_label}", f"Scenario 2: {cmp_label}"
+for w in sc.check(paths) + sc.check(cmp_paths):
     st.toast(w)
 
 # ----------------------------------------------------------------------------
@@ -224,7 +279,7 @@ with tab_map:
 
 
 # ----------------------------------------------------------------------------
-# 2. Controls: pick a scenario, drag its curves, watch the outcome
+# 2. Controls: edit one side's curves (drag or Advanced), watch both outcomes
 # ----------------------------------------------------------------------------
 def outcomes(r) -> dict[str, list]:
     """Quarter 0 (today) .. HORIZON of the four outcome lines."""
@@ -243,11 +298,14 @@ with tab_time:
     ref_res = {k: get_result(DB, sj(PRESETS[v]), cap_json)[0] for k, v in REFS.items()}
     ref_curves = {k: display_path(PRESETS[v]) for k, v in REFS.items()}
     ref_out = {k: outcomes(r) for k, r in ref_res.items()}
-    mine_out = outcomes(res)
-    preset_curves = display_path(PRESETS[st.session_state.preset])
-    mine_curves = display_path(scen)
+    mine_scen, other_scen = (scen, cmp_scen) if side == "X" else (cmp_scen, scen)
+    mine_res, other_res = (res, cmp_res) if side == "X" else (cmp_res, res)
+    mine_out, other_out = outcomes(mine_res), outcomes(other_res)
+    preset_curves = display_path(PRESETS[st.session_state[f"base_{side}"]])
+    mine_curves, other_curves = display_path(mine_scen), display_path(other_scen)
+    mine_label, other_label = (scen_label, cmp_label) if side == "X" else (cmp_label, scen_label)
     panels = [{"key": v, "kind": "edit", "label": c[0], "tip": c[1], "fmt": c[2], "min": c[4], "max": c[5],
-               "step": c[6], "preset": preset_curves[v], "mine": mine_curves[v],
+               "step": c[6], "preset": preset_curves[v], "mine": mine_curves[v], "other": other_curves[v],
                **{k: ref_curves[k][v] for k in REFS}} for v, c in CURVES.items()]
     out_meta = [
         ("profit", "Profit after losses", "pct2", "What the book earns in each quarter, at a yearly rate, as a share "
@@ -265,18 +323,27 @@ with tab_time:
          "quarter.", [], True),
     ]
     panels += [{"key": k, "kind": "out", "label": lbl, "tip": tip, "fmt": f, "hlines": hl, "zero": z,
-                "mine": mine_out[k], **{r: ref_out[r][k] for r in REFS}} for k, lbl, f, tip, hl, z in out_meta]
+                "mine": mine_out[k], "other": other_out[k], **{r: ref_out[r][k] for r in REFS}}
+               for k, lbl, f, tip, hl, z in out_meta]
+    base_name = SHORT[st.session_state[f"base_{side}"]]
     curve_editor(data={
         "token": token, "applied": st.session_state.applied, "quarters": quarters,
         "ticks": ["Today"] + [periods[q - 1][:4] for q in range(1, HORIZON + 1)], "panels": panels,
         "labels": {
-            "scenario": "Scenario", "outcome": "Outcome", "mine": "Yours",
-            "scenario_tip": "Pick a scenario above, then drag a handle (one per year) up, down, left or right. "
-                            "Handles cannot pass each other in time. Let go and the engine reruns.",
-            "outcome_tip": "The loan book's response to the scenario, rerun every time a curve is let go.",
+            "scenario": "Scenario", "outcome": "Outcome", "mine": mine_label, "other": other_label,
+            "scenario_tip": "Drag a handle (one per year) up, down, left or right; handles cannot pass each other "
+                            "in time. Advanced: type each year's value, or fix one value for all five years. "
+                            "Let go, or press Enter, and the engine reruns.",
+            "outcome_tip": "The loan book's response to both scenarios, rerun every time a curve changes.",
             "best_tip": BEST.description, "base_tip": PRESETS["BASE"].description,
-            "worst_tip": PRESETS["SEVERE"].description, "mine_tip": f"The scenario on screen: {SHORT[st.session_state.preset]}"
-            + (", reshaped by hand." if scen.scenario_id == "CUSTOM" else ".") + " The shaded band runs from Best to Worst.",
+            "worst_tip": PRESETS["SEVERE"].description,
+            "mine_tip": f"Scenario {NUM[side]}, the one you are editing: {mine_label}"
+            + (f", built from {base_name}." if mine_scen.scenario_id == "CUSTOM" else ".")
+            + " The shaded band runs from Best to Worst.",
+            "other_tip": f"Scenario {NUM[other]}, the other one: {other_label}. Switch sides with the pills above.",
+            "advanced_tip": "Type exact values: one per year at each handle, and the quarter it falls in. "
+                            "Or fix one value for the whole five years.",
+            "reset_tip": f"Put this curve back to {base_name}.",
         }}, key="curves", default=None)
 
 # ----------------------------------------------------------------------------

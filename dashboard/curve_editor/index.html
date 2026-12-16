@@ -25,6 +25,30 @@
     opacity:0; pointer-events:none; transition:opacity .25s, color .2s; padding:0; }
   .reset:hover { color:var(--ink); }
   .panel.edited .reset { opacity:1; pointer-events:auto; }
+  .advb { border:0; background:none; color:var(--mut); font:500 12px "DM Sans",sans-serif; cursor:pointer; padding:0;
+    transition:color .2s; }
+  .advb:hover, .panel.adv-open .advb { color:var(--acc); }
+  .reset + .advb { margin-left:14px; }
+  .card { position:absolute; left:0; right:0; top:30px; bottom:0; z-index:3; background:var(--bg);
+    display:flex; flex-direction:column; justify-content:center; gap:16px; padding:0 4px 18px 40px;
+    opacity:0; transform:translateY(6px); pointer-events:none; transition:opacity .28s ease, transform .28s ease; }
+  .panel.adv-open .card { opacity:1; transform:none; pointer-events:auto; }
+  .cols { display:grid; grid-template-columns:repeat(var(--n),minmax(0,1fr)); gap:10px; }
+  .col { display:flex; flex-direction:column; gap:6px; min-width:0; }
+  .card select, .card input { width:100%; min-width:0; border:1px solid #d6d1c8; background:#fbfaf7; border-radius:8px;
+    color:var(--ink); font:500 12.5px "JetBrains Mono",monospace; padding:5px 7px; outline:none; transition:border-color .2s; }
+  .card select { font:500 11.5px "DM Sans",sans-serif; color:var(--mut); padding:3px 4px; appearance:none; text-align:center;
+    border-color:transparent; background:none; cursor:pointer; }
+  .card select:hover { color:var(--ink); }
+  .card input:focus, .card select:focus { border-color:var(--acc); }
+  .card input { text-align:right; font-variant-numeric:tabular-nums; }
+  .fix { display:flex; align-items:center; gap:10px; font:500 12.5px "DM Sans",sans-serif; color:var(--mut); }
+  .fix input { width:84px; }
+  .fix button { border:1px solid #d6d1c8; background:#fbfaf7; border-radius:999px; padding:4px 14px; cursor:pointer;
+    font:500 12.5px "DM Sans",sans-serif; color:var(--ink); transition:background .2s, color .2s, border-color .2s; }
+  .fix button:hover { background:var(--ink); color:#fff; border-color:var(--ink); }
+  .fix .done { margin-left:auto; border:0; background:none; color:var(--mut); padding:4px 0; }
+  .fix .done:hover { background:none; color:var(--ink); }
   svg { display:block; width:100%; overflow:visible; }
   .edit svg { touch-action:none; }
   .edit svg.near { cursor:grab; }
@@ -34,6 +58,7 @@
   .mine { fill:none; stroke:var(--acc); stroke-width:2.6; stroke-linejoin:round; stroke-linecap:round; transition:opacity .35s; }
   .panel.pending .mine, .panel.pending .mlab, .panel.pending .v { opacity:.3; }
   .ref { fill:none; stroke-width:1.4; }
+  .oth { fill:none; stroke:#2f2f2f; stroke-width:1.9; opacity:.8; stroke-linejoin:round; }
   .band { fill:#ebe5f2; opacity:.55; }
   .knot { fill:#fff; stroke:var(--acc); stroke-width:2; }
   .knot.hot { fill:var(--acc); stroke:#fff; stroke-width:2; }
@@ -63,6 +88,7 @@
 // engine reruns, and the outcome row below blends to the new losses. Best, Baseline and Worst
 // stay as reference lines.
 const BLEND = 600, HIT = 18;
+const OTHER = '#2f2f2f', SERIES = ['best', 'base', 'worst', 'other', 'mine'];
 const REF = { best: ['Best', '#5d8a74'], base: ['Baseline', '#a39d93'], worst: ['Worst', '#b8432f'] };
 const SVGNS = 'http://www.w3.org/2000/svg';
 const send = (type, data = {}) => window.parent.postMessage(Object.assign({ isStreamlitMessage: true, type }, data), '*');
@@ -93,7 +119,7 @@ function placeTip() {
   tip.style.left = Math.max(4, x) + 'px'; tip.style.top = Math.max(4, y) + 'px';
 }
 addEventListener('mousemove', e => { mouse = [e.clientX, e.clientY]; if (tip.classList.contains('show')) placeTip(); });
-const hoverHelp = (node, html) => { node.addEventListener('mouseenter', () => showTip(html)); node.addEventListener('mouseleave', hideTip); };
+const hoverHelp = (node, html) => { node.addEventListener('mouseenter', () => showTip(typeof html === 'function' ? html() : html)); node.addEventListener('mouseleave', hideTip); };
 
 // ---------- layout ----------
 function build() {
@@ -105,11 +131,11 @@ function build() {
     const s = document.createElement('span'); s.textContent = label; s.style.cursor = 'help'; hoverHelp(s, help); eb.appendChild(s);
     if (kind === 'edit') {
       const key = document.createElement('div'); key.className = 'key';
-      for (const r of ['best', 'base', 'worst', 'mine']) {
+      for (const r of ['best', 'base', 'worst', 'other', 'mine']) {
         const sp = document.createElement('span');
-        const c = r === 'mine' ? '#7a5c9e' : REF[r][1];
-        sp.innerHTML = `<i style="border-color:${c};${r === 'base' ? 'border-top-style:dashed' : ''}"></i>${r === 'mine' ? D.labels.mine : REF[r][0]}`;
-        sp.addEventListener('mouseenter', () => showTip(D.labels[r + '_tip'])); sp.addEventListener('mouseleave', hideTip); key.appendChild(sp);
+        const c = r === 'mine' ? '#7a5c9e' : r === 'other' ? OTHER : REF[r][1];
+        sp.innerHTML = `<i style="border-color:${c};${r === 'base' ? 'border-top-style:dashed' : ''}"></i>${r === 'mine' || r === 'other' ? D.labels[r] : REF[r][0]}`;
+        sp.dataset.r = r; sp.addEventListener('mouseenter', () => showTip(D.labels[r + '_tip'])); sp.addEventListener('mouseleave', hideTip); key.appendChild(sp);
       }
       eb.appendChild(key);
     }
@@ -123,16 +149,19 @@ function build() {
       let reset = null;
       if (kind === 'edit') {
         reset = document.createElement('button'); reset.className = 'reset'; reset.textContent = 'Reset';
-        hoverHelp(reset, 'Put this curve back to the preset.');
-        reset.onclick = () => { const s = P[p.key]; s.from = Object.assign({}, s.shown); s.to.mine = s.preset.slice(); setPreset(s, s.preset); s.domFrom = s.dom; s.domTo = domain(s); s.t0 = performance.now(); commit(); loop(); };
-        head.appendChild(reset);
+        hoverHelp(reset, () => D.labels.reset_tip);
+        reset.onclick = () => { const s = P[p.key]; s.from = Object.assign({}, s.shown); s.to.mine = s.preset.slice(); setPreset(s, s.preset); s.domFrom = s.dom; s.domTo = domain(s); s.t0 = performance.now(); commit(); loop(); fillCard(s); };
+        const adv = document.createElement('button'); adv.className = 'advb'; adv.textContent = 'Advanced';
+        hoverHelp(adv, () => D.labels.advanced_tip);
+        adv.onclick = () => toggleCard(P[p.key]);
+        head.append(reset, adv);
       }
       const svg = el('svg'); div.append(head, svg); g.appendChild(div);
       const st = P[p.key] = { p, div, svg, v, kind, shown: {}, to: {}, from: {}, t0: -1e9, dom: null, domTo: null, domFrom: null, preset: null };
-      for (const r of ['best', 'base', 'worst', 'mine']) { st.to[r] = p[r].slice(); st.shown[r] = p[r].slice(); }
+      for (const r of SERIES) { st.to[r] = p[r].slice(); st.shown[r] = p[r].slice(); }
       st.preset = (p.preset || p.mine).slice();
       st.dom = st.domTo = domain(st);
-      if (kind === 'edit') { setPreset(st, p.mine); attachDrag(st); }
+      if (kind === 'edit') { setPreset(st, p.mine); attachDrag(st); buildCard(st); }
       svg.addEventListener('mousemove', e => { if (dragging) return; const q = qAt(st, e); if (q !== hoverQ) { hoverQ = q; } tipFor = st; tipRows(); draw(); });
       svg.addEventListener('mouseleave', () => { if (!dragging) { hoverQ = null; tipFor = null; st.near = null; hideTip(); draw(); } });
     }
@@ -147,7 +176,7 @@ function geom(st) {
   return { w, h, X: q => M.l + q / N * iw, Y: v => M.t + ih - (v - lo) / (hi - lo) * ih, V: y => lo + (M.t + ih - y) / ih * (hi - lo), iw, ih };
 }
 function domain(st) {
-  const all = []; for (const r of ['best', 'base', 'worst', 'mine']) for (const v of st.to[r]) if (v !== null) all.push(v);
+  const all = []; for (const r of SERIES) for (const v of st.to[r]) if (v !== null) all.push(v);
   for (const h of (st.p.hlines || [])) all.push(h.v);
   let lo = Math.min(...all), hi = Math.max(...all);
   if (st.kind === 'edit') { const pad = Math.max((hi - lo) * 0.22, st.p.step * 4); lo -= pad; hi += pad; lo = Math.max(lo, st.p.min); hi = Math.min(hi, st.p.max); }
@@ -246,14 +275,15 @@ function drawPanel(st) {
   }
   for (const r of ['best', 'worst', 'base'])
     el('path', { class: 'ref', d: pathOf(g, s[r]), stroke: REF[r][1], 'stroke-dasharray': r === 'base' ? '5 4' : null, opacity: r === 'base' ? 1 : .75 }, body);
+  if (s.other) el('path', { class: 'oth', d: pathOf(g, s.other) }, body);
   if (st.kind === 'edit' && !st.exact) {   // reshaped: draw the smooth curve itself, finely
     const f = curveOf(s.mine[0], st.knots), xs = [], ys = [];
     for (let x = 0; x <= N + 1e-9; x += 0.25) { xs.push(g.X(x)); ys.push(g.Y(f(x))); }
     el('path', { class: 'mine', d: 'M' + xs.map((x, i) => x.toFixed(1) + ',' + ys[i].toFixed(1)).join('L') }, body);
   } else el('path', { class: 'mine', d: pathOf(g, s.mine) }, body);
   // end labels, nudged apart
-  const labs = ['best', 'base', 'worst', 'mine'].map(r => ({ r, y: g.Y(s[r][N]), c: r === 'mine' ? '#7a5c9e' : REF[r][1], t: r === 'mine' ? D.labels.mine : REF[r][0] }))
-    .filter(l => Number.isFinite(l.y) && !(l.r !== 'mine' && same(s[l.r], s.mine))).sort((a, b) => a.y - b.y);
+  const labs = SERIES.map(r => ({ r, y: g.Y(s[r][N]), c: r === 'mine' ? '#7a5c9e' : r === 'other' ? OTHER : REF[r][1], t: r === 'mine' || r === 'other' ? D.labels[r] : REF[r][0] }))
+    .filter(l => Number.isFinite(l.y) && !(l.r !== 'mine' && same(s[l.r], s.mine)) && !(REF[l.r] && same(s[l.r], s.other))).sort((a, b) => a.y - b.y);
   for (let i = 1; i < labs.length; i++) if (labs[i].y - labs[i - 1].y < 12) labs[i].y = labs[i - 1].y + 12;
   const over = labs.length ? labs[labs.length - 1].y - (g.h - M.b - 2) : 0;   // keep the stack inside the chart
   if (over > 0) labs.forEach(l => l.y -= over);
@@ -275,8 +305,8 @@ function drawPanel(st) {
 function tipRows() {
   if (hoverQ === null || !tipFor) return;
   const st = tipFor, p = st.p, q = hoverQ, s = st.shown;
-  const row = (r, cls) => `<tr class="${cls || ''}"><td><i style="border-color:${r === 'mine' ? '#d9c8ef' : REF[r][1]}"></i>${r === 'mine' ? D.labels.mine : REF[r][0]}</td><td>${fmt(p.fmt, s[r][q])}</td></tr>`;
-  showTip(`<b>${p.label}</b> <span class="sub">${D.quarters[q]}</span><table>${row('mine', 'cur')}${row('best')}${row('base')}${row('worst')}</table>`
+  const row = (r, cls) => `<tr class="${cls || ''}"><td><i style="border-color:${r === 'mine' ? '#d9c8ef' : r === 'other' ? '#fff' : REF[r][1]}"></i>${r === 'mine' || r === 'other' ? D.labels[r] : REF[r][0]}</td><td>${fmt(p.fmt, s[r][q])}</td></tr>`;
+  showTip(`<b>${p.label}</b> <span class="sub">${D.quarters[q]}</span><table>${row('mine', 'cur')}${row('other')}${row('best')}${row('base')}${row('worst')}</table>`
     + (st.kind === 'edit' && !dragging ? `<div class="sub" style="margin-top:5px">Drag a handle up, down, left or right</div>` : ''));
 }
 function qAt(st, e) {
@@ -338,7 +368,7 @@ function knotTip(st, i) {
 function setPreset(st, arr) {   // handles for a preset curve; the exact preset shows until a handle moves
   st.knots = fitKnots(arr); st.exact = true;
 }
-function edited(st) { return st.to.mine.some((v, i) => Math.abs(v - st.preset[i]) > st.p.step / 2); }
+function edited(st) { return st.to.mine.some((v, i) => Math.abs(v - st.preset[i]) > 5e-5); }
 function commit() {
   sent += 1;
   const values = {};
@@ -346,6 +376,80 @@ function commit() {
   for (const k in P) if (P[k].kind === 'out') P[k].div.classList.add('pending');
   send('streamlit:setComponentValue', { value: { token, n: sent, values }, dataType: 'json' });
 }
+
+// ---------- Advanced: exact values per year, or one fixed value ----------
+// Each handle gets a column: the quarter it sits in (only quarters between its neighbours, so
+// handles still cannot pass each other) and its value. The curve passes through every handle
+// exactly, so a typed value is the path's value in that quarter. "Fix at" puts every handle on
+// one value, the first in the first quarter, so the path steps there from today and stays flat.
+const showNum = (st, v) => { const t = String(+v.toFixed(2)); return (st.p.fmt.startsWith('chg') && v > 0.0049 ? '+' : '') + t; };
+const parseNum = t => { const v = parseFloat(String(t).replace(/[%\s+]/g, '').replace(/[\u2212\u2013]/g, '-')); return Number.isFinite(v) ? v : null; };
+function buildCard(st) {
+  const card = document.createElement('div'); card.className = 'card';
+  const cols = document.createElement('div'); cols.className = 'cols';
+  const fix = document.createElement('div'); fix.className = 'fix';
+  fix.innerHTML = '<span>Fix at</span><input class="fixv" inputmode="decimal" spellcheck="false"><button class="set">Set</button><button class="done">Done</button>';
+  card.append(cols, fix); st.div.appendChild(card);
+  st.card = { card, cols, fixv: fix.querySelector('.fixv') };
+  hoverHelp(fix.querySelector('span'), 'One value for every quarter of the five years.');
+  const doFix = () => { const v = parseNum(st.card.fixv.value); if (v === null) return; setFixed(st, v); };
+  fix.querySelector('.set').onclick = doFix;
+  st.card.fixv.addEventListener('keydown', e => { if (e.key === 'Enter') doFix(); });
+  fix.querySelector('.done').onclick = () => toggleCard(st, false);
+}
+function fillCard(st) {
+  if (!st.card) return;
+  const c = st.card, ks = st.knots, n = ks.length;
+  if (c.cols.children.length !== n) {
+    c.cols.innerHTML = ''; c.cols.style.setProperty('--n', n);
+    for (let i = 0; i < n; i++) {
+      const col = document.createElement('div'); col.className = 'col';
+      const sel = document.createElement('select'), inp = document.createElement('input');
+      inp.setAttribute('inputmode', 'decimal'); inp.spellcheck = false;
+      sel.addEventListener('change', () => applyCard(st)); inp.addEventListener('change', () => applyCard(st));
+      inp.addEventListener('keydown', e => { if (e.key === 'Enter') inp.blur(); });
+      hoverHelp(sel, 'The quarter this handle sits in.');
+      col.append(sel, inp); c.cols.appendChild(col);
+    }
+  }
+  ks.forEach((k, i) => {
+    const col = c.cols.children[i], sel = col.children[0], inp = col.children[1];
+    const lo = i === 0 ? 1 : Math.round(ks[i - 1].q) + 1, hi = i === n - 1 ? N : Math.round(ks[i + 1].q) - 1, q = Math.round(k.q);
+    sel.innerHTML = ''; for (let j = lo; j <= hi; j++) { const o = document.createElement('option'); o.value = j; o.textContent = D.quarters[j]; sel.appendChild(o); }
+    sel.value = q;
+    if (document.activeElement !== inp) inp.value = showNum(st, st.exact ? st.shown.mine[q] : k.v);
+  });
+  if (document.activeElement !== c.fixv) c.fixv.value = '';
+  c.fixv.placeholder = showNum(st, st.to.mine[N]);
+}
+function toggleCard(st, open) {
+  open = open === undefined ? !st.div.classList.contains('adv-open') : open;
+  if (open) { for (const k in P) if (P[k] !== st && P[k].card) P[k].div.classList.remove('adv-open'); fillCard(st); }
+  st.div.classList.toggle('adv-open', open); hideTip();
+  if (open) setTimeout(() => { const i = st.card.cols.querySelector('input'); if (i) i.focus(); i && i.select(); }, 60);
+}
+function settle(st) {   // animate to the handles' curve and send it to the engine
+  st.from = Object.assign({}, st.shown);
+  st.to.mine = sample(st.shown.mine[0], st.knots, 1e-4);
+  st.domFrom = st.dom; st.domTo = domain(st); st.t0 = performance.now();
+  commit(); loop(); fillCard(st);
+}
+function applyCard(st) {
+  if (st.exact) { st.knots.forEach(k => k.v = st.shown.mine[k.q]); st.exact = false; }
+  const cols = st.card.cols.children, p = st.p;
+  st.knots.forEach((k, i) => {
+    const q = parseInt(cols[i].children[0].value, 10), v = parseNum(cols[i].children[1].value);
+    if (Number.isFinite(q)) k.q = q;
+    if (v !== null) k.v = Math.min(p.max, Math.max(p.min, v));
+  });
+  settle(st);
+}
+function setFixed(st, v) {
+  v = Math.min(st.p.max, Math.max(st.p.min, v)); st.exact = false;
+  st.knots = st.knots.map((k, i) => ({ q: i === 0 ? 1 : Math.min(N, 4 * i + 4), v }));
+  settle(st);
+}
+addEventListener('keydown', e => { if (e.key === 'Escape') for (const k in P) if (P[k].card) toggleCard(P[k], false); });
 
 // ---------- animation ----------
 let raf = null;
@@ -356,11 +460,11 @@ function frame(now) {
     const st = P[k], k_ = (now - st.t0) / BLEND;
     if (st.t0 > 0 && k_ < 1 && !(dragging && dragging.st === st)) {
       const e = ease(Math.max(0, k_));
-      for (const r of ['best', 'base', 'worst', 'mine']) st.shown[r] = lerpArr(st.from[r], st.to[r], e);
+      for (const r of SERIES) st.shown[r] = lerpArr(st.from[r], st.to[r], e);
       if (st.domFrom) st.dom = [st.domFrom[0] + (st.domTo[0] - st.domFrom[0]) * e, st.domFrom[1] + (st.domTo[1] - st.domFrom[1]) * e];
       more = true;
     } else if (st.t0 > 0 && !(dragging && dragging.st === st)) {
-      for (const r of ['best', 'base', 'worst', 'mine']) st.shown[r] = st.to[r].slice();
+      for (const r of SERIES) st.shown[r] = st.to[r].slice();
       st.dom = st.domTo; st.t0 = -1e9;
     }
   }
@@ -374,12 +478,12 @@ function onData(nd) {
   const sameShape = D && JSON.stringify(D.panels.map(p => p.key)) === JSON.stringify(nd.panels.map(p => p.key)) && D.quarters.length === nd.quarters.length;
   const newToken = nd.token !== token;
   D = nd; N = D.quarters.length - 1;
-  if (!sameShape) { token = nd.token; build(); draw(); height(); if (!started) { started = true; requestAnimationFrame(() => document.body.classList.add('ready')); } return; }
+  if (!sameShape) { token = nd.token; build(); draw(); refreshKey(); height(); if (!started) { started = true; requestAnimationFrame(() => document.body.classList.add('ready')); } return; }
   const now = performance.now();
   for (const p of D.panels) {
     const st = P[p.key]; st.p = p;
     st.from = {}; for (const r in st.shown) st.from[r] = st.shown[r].slice();
-    for (const r of ['best', 'base', 'worst']) st.to[r] = p[r].slice();
+    for (const r of ['best', 'base', 'worst', 'other']) st.to[r] = p[r].slice();
     if (p.kind === 'out') {
       st.to.mine = p.mine.slice();
       if (nd.applied >= sent || newToken) st.div.classList.remove('pending');
@@ -392,6 +496,15 @@ function onData(nd) {
     st.domFrom = st.dom.slice(); st.domTo = domain(st); st.t0 = now;
   }
   token = nd.token; loop();
+  for (const k in P) if (P[k].card && P[k].div.classList.contains('adv-open') && newToken) fillCard(P[k]);
+  refreshKey();
+}
+function refreshKey() {
+  document.querySelectorAll('.key span').forEach(sp => {
+    const r = sp.dataset.r;
+    if (r === 'mine' || r === 'other') sp.lastChild.textContent = D.labels[r];
+    else sp.style.display = [D.labels.mine, D.labels.other].includes(REF[r][0]) ? 'none' : '';   // shown already as X or Y
+  });
 }
 let lastH = 0;
 function height() { const h = document.getElementById('grid').scrollHeight + 6; if (h !== lastH) { lastH = h; send('streamlit:setFrameHeight', { height: h }); } }

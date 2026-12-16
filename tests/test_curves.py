@@ -78,3 +78,24 @@ def test_rate_shock_holds_rates_up_without_rescue_cuts(cfg):
     assert min(cash[1:]) > a.start["cash_rate"]                           # never cut below today
     assert max(d["sa_unemployment_rate"]) < max(cv.display_path(c.presets["SEVERE"], a)["sa_unemployment_rate"])
     assert not sc.check(sc.build_paths(cv.SHOCK, a))
+
+
+def test_a_typed_value_counts_however_small(cfg):
+    """The Advanced editor takes exact values, so a change smaller than a drag step still makes a Custom scenario."""
+    c, a = cfg
+    base = c.presets["BASE"]
+    drawn = {v: vals[1:] for v, vals in cv.display_path(base, a).items()}
+    drawn["cash_rate"][7] += 0.01            # well under the 0.05 drag step
+    s = cv.reshape(base, drawn, a, name="Custom")
+    assert s.scenario_id == "CUSTOM" and s.name == "Custom"
+    assert cv.display_path(s, a)["cash_rate"][8] == pytest.approx(drawn["cash_rate"][7], abs=1e-6)
+
+
+def test_a_fixed_value_is_flat_from_the_first_quarter(cfg):
+    """'Fix at' sends the same value for every quarter: the engine runs a flat path."""
+    c, a = cfg
+    base = c.presets["SEVERE"]
+    drawn = {v: vals[1:] for v, vals in cv.display_path(base, a).items()}
+    drawn["sa_unemployment_rate"] = [8.0] * 20
+    s = cv.reshape(base, drawn, a)
+    assert cv.display_path(s, a)["sa_unemployment_rate"][1:] == pytest.approx([8.0] * 20)
