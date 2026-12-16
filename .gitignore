@@ -3,8 +3,13 @@ output/
 *.sqlite
 *.sqlite-journal
 
-# Downloaded ABS boundaries (large; re-downloaded or cached by mapping/abs_boundaries.py)
-data/
+# Downloaded ABS boundaries (large; re-downloaded or cached by mapping/abs_boundaries.py).
+# Except the SA-only SA2 cut (about 3 MB): committed so a clean clone, or Streamlit
+# Community Cloud, can build the book without downloading 50 MB from the ABS.
+data/*
+!data/abs/
+data/abs/*
+!data/abs/sa2_2021_sa.gpkg
 
 # Python
 __pycache__/
