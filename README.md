@@ -33,6 +33,7 @@ dashboard/
   app.py                     Stage 5: the stress-testing dashboard (Streamlit): animated SA2 map first, then curves,
                              drivers and challenge tabs
   map_view.py                per-SA2, per-quarter frames for the map (aggregates engine output, no modelling)
+  first_run.py               builds the loan book (Quick start steps 1-2, fixed seeds) if it is missing
   stress_map/index.html      the map component: plain HTML + JS, no build step; blends between scenarios
   theme.py                   shared look (same palette and fonts as the author's other dashboards)
 docs/
@@ -40,7 +41,7 @@ docs/
   learning/                  pointer to the staged learning guide
 tests/               pytest checks (offline, use a made-up test grid)
 output/              generated data and maps (git-ignored, rebuild below)
-data/                downloaded ABS files (git-ignored)
+data/                downloaded ABS files (git-ignored, except data/abs/sa2_2021_sa.gpkg, the 3 MB SA cut)
 ```
 
 ## Quick start
@@ -102,7 +103,7 @@ python stress_engine/expected_loss.py --out output/el
 python stress_engine/challenge.py --out output/challenge
 
 # 9. The dashboard: opens in your browser at http://localhost:8501 (Ctrl+C in the terminal to stop).
-#    The map uses the SA2 boundaries cached by step 4 (downloaded once if missing).
+#    It needs only steps 1-2, and builds them itself if output/sa_mortgages.sqlite is missing.
 streamlit run dashboard/app.py
 
 # Tests
@@ -117,10 +118,44 @@ After the first run the SA-only cut is cached in `data/abs/`, so the flag is not
 
 ### Why generated data is not in git
 
-The SQLite file is about 23 MB and the CSVs about 17 MB. They are fully
+The SQLite file is about 26 MB and the CSVs about 17 MB. They are fully
 determined by the code and the seed, so the code *is* the data: anyone can
 rebuild the exact same book in seconds. Keeping outputs out of git avoids a
 bloated history and makes it obvious which numbers come from which code version.
+
+The one input that is committed is `data/abs/sa2_2021_sa.gpkg`: South Australia's
+SA2 boundaries cut from the ABS file (about 3 MB, instead of the 50 MB national zip).
+It is an external input, not an output, and with it a clean clone needs no download.
+Source: Australian Bureau of Statistics, ASGS Edition 3 digital boundary files,
+licensed under CC BY 4.0.
+
+## Deploying the dashboard (Streamlit Community Cloud)
+
+The app runs from a clean clone with no manual steps. On its first start it sees that
+`output/sa_mortgages.sqlite` is missing and builds it with the fixed seeds
+(`dashboard/first_run.py`, Quick start steps 1-2, about 5 seconds), so every visitor sees
+the same book you see locally. The first page load after a deploy or reboot then takes
+about 30 seconds while three scenarios run; after that it is quick.
+
+Settings when you create the app at share.streamlit.io:
+
+| Setting | Value |
+|---|---|
+| Repository | `smallchuch/synthetic-sa-mortage-scenario-analysis` |
+| Branch | `main` |
+| Main file path | `dashboard/app.py` |
+| Python version (Advanced settings) | 3.12 or newer (tested on 3.13 and 3.14) |
+
+Packages come from `requirements.txt`; no secrets are needed. Pushing to `main`
+redeploys the app automatically.
+
+Memory: the free tier allows about 2.7 GB. One scenario's loan-by-quarter tables take
+about 1 GB, so the dashboard keeps only the newest one and caches each result cut down to
+what the screen shows. The app peaks at about 1.8 GB on first load and settles near 1 GB.
+Changing the Capital settings re-runs each scenario on screen (about 7 seconds each).
+
+If the app shows "over its resource limits" or an old error, open the app's menu
+(bottom right, "Manage app"), then the three dots, then **Reboot app**.
 
 ## The data model
 

@@ -24,9 +24,12 @@ their 3-year default. Likewise the dashboard assumes the book earns 1.0% a
 year before credit losses (DASH_PROFIT; Chuch's choice, 2026-12-15), so profit
 after losses can be shown, while the engine's own default stays 0.
 
-Run from the repository root, after building output/sa_mortgages.sqlite:
+Run from the repository root:
 
     streamlit run dashboard/app.py
+
+If output/sa_mortgages.sqlite is missing (a clean clone, or Streamlit Community Cloud),
+the app builds it first with the fixed seed (dashboard/first_run.py, about 10 seconds).
 
 Every number comes from the placeholder PD, EAD and LGD models of Stages 2-3.
 The dashboard adds no modelling: it builds `expected_loss.Setup` once and calls
@@ -38,6 +41,7 @@ import json
 import os
 import sys
 from dataclasses import replace
+from types import SimpleNamespace
 
 import streamlit as st
 import streamlit.components.v1 as components
@@ -54,7 +58,8 @@ from stress_engine import lgd_ead as le  # noqa: E402
 from stress_engine import pd_model as pdm  # noqa: E402
 from stress_engine import scenarios as sc  # noqa: E402
 
-DB = os.environ.get("SA_MORTGAGE_DB", os.path.join(ROOT, "output", "sa_mortgages.sqlite"))
+DEFAULT_DB = os.path.join(ROOT, "output", "sa_mortgages.sqlite")  # built on first run if missing
+DB = os.environ.get("SA_MORTGAGE_DB", DEFAULT_DB)
 HORIZON = 20  # quarters shown on the dashboard (5 years). The engine default stays 12.
 DASH_PROFIT = 0.01  # profit before credit losses and tax, a year, on performing lending. Engine default stays 0.
 DASH_TAX = 0.30     # company tax on profit after losses, in the capital path. Engine default stays 0.
@@ -85,25 +90,43 @@ def get_setup(db: str):
     return setup, cfg
 
 
-@st.cache_resource(max_entries=16, show_spinner=False)
+# Memory: one scenario's loan-by-quarter tables (50,000 loans x 20 quarters) take about 1 GB,
+# and Streamlit Community Cloud allows about 2.7 GB in all. So only the newest scenario's loss
+# table is kept (it is reused when only the capital settings change), and each result is cut
+# down to what the screen shows (a few hundred KB) before it is cached.
+@st.cache_resource(max_entries=1, show_spinner=False)
 def get_loss(db: str, scenario_json: str):
     setup, _ = get_setup(db)
     sp = sc.build_paths(sc.scenario_from_dict(json.loads(scenario_json)), setup.anchors)
     return setup.run_paths(sp, sc.to_sa2(sp, setup.areas, setup.anchors)).loss, sp
 
 
-@st.cache_resource(max_entries=32, show_spinner=False)
-def get_result(db: str, scenario_json: str, capital_json: str):
+def _free_memory() -> None:
+    """Hand freed memory back to the system (Linux), so the host's meter sees it."""
+    try:
+        import ctypes
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except (OSError, AttributeError):
+        pass
+
+
+@st.cache_data(max_entries=64, show_spinner=False)
+def get_result(db: str, scenario_json: str, capital_json: str) -> tuple[SimpleNamespace, object]:
+    """One scenario under one set of capital settings, cut down to what the dashboard shows:
+    the map frames, the per-quarter summary and the capital path."""
     setup, _ = get_setup(db)
     loss, sp = get_loss(db, scenario_json)
-    return setup.attach(loss, replace(setup.capital_settings, **json.loads(capital_json))), sp
+    cap = json.loads(capital_json)
+    res = setup.attach(loss, replace(setup.capital_settings, **cap))
+    slim = SimpleNamespace(frames=map_view.frames(res, sp, setup, "", cap["pre_provision_profit_rate_pa"]),
+                           by_quarter=res.by_quarter, capital=res.capital, starting_balance=res.starting_balance)
+    del res
+    _free_memory()
+    return slim, sp
 
 
-@st.cache_data(max_entries=24, show_spinner=False)
-def get_frames(db: str, scenario_json: str, capital_json: str, name: str):
-    setup, _ = get_setup(db)
-    res, sp = get_result(db, scenario_json, capital_json)
-    return map_view.frames(res, sp, setup, name, json.loads(capital_json)["pre_provision_profit_rate_pa"])
+def get_frames(db: str, scenario_json: str, capital_json: str, name: str) -> dict:
+    return {**get_result(db, scenario_json, capital_json)[0].frames, "name": name}
 
 
 @st.cache_data(show_spinner="Drawing SA2 boundaries (once)...")
@@ -112,7 +135,18 @@ def get_shapes(db: str):
     return map_view.shapes(setup.areas)
 
 
-if not os.path.exists(DB):
+@st.cache_resource(show_spinner="First run: building the synthetic loan book (about 10 seconds)...")
+def ensure_db(db: str) -> bool:
+    """Build output/sa_mortgages.sqlite with the fixed seed if it is missing (dashboard/first_run.py).
+
+    Cached, so one build per server even when several visitors arrive at once."""
+    if not os.path.exists(db) and db == DEFAULT_DB:
+        import first_run
+        first_run.build_database(os.path.dirname(db))
+    return os.path.exists(db)
+
+
+if not ensure_db(DB):
     st.error(f"No database at {DB}. Build it first (README, Quick start, steps 1-2).")
     st.stop()
 setup, cfg = get_setup(DB)
