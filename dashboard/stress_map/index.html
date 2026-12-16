@@ -38,7 +38,8 @@
   .tot.hero .val { font-size:34px; }
   .tot .vs { font-size:12px; color:var(--mut); font-variant-numeric:tabular-nums; }
   .tot .val.bad { color:var(--red); }
-  .tot .val.good { color:#3d7d60; }
+  .tot .note { font-size:12px; color:var(--ink); font-variant-numeric:tabular-nums; margin-top:1px; }
+  .tot .note.bad { color:var(--red); }
   .maps { position:relative; display:flex; gap:10px; min-height:0; transition:opacity .25s ease; }
   .mapwrap { position:relative; flex:1; min-width:0; display:flex; flex-direction:column; }
   .mapwrap .hd { position:absolute; left:6px; top:4px; z-index:2; pointer-events:none; }
@@ -274,10 +275,11 @@ function buildSides() {
   });
   const tb = document.getElementById('totals');
   Object.entries(D.totals).forEach(([k, f], i) => {
-    const d = el('div', { class: 'tot' + (i === 0 ? ' hero' : '') }, `<div class="mono">${f.label}${info(f.tip)}</div><div class="val big"></div><div class="vs"></div>`);
+    const d = el('div', { class: 'tot' + (i === 0 ? ' hero' : '') }, `<div class="mono">${f.label}${info(f.tip)}</div><div class="val big"></div><div class="note"></div><div class="vs"></div>`);
     let sp = null;
     if (k === 'cet1') { const h = el('div', { style: 'margin-top:6px' }); d.appendChild(h); sp = Spark(h, 170, 40, { line: D.buffer, colour: '#2f2f2f' }); }
-    tb.appendChild(d); totEls.push({ k, f, sp, val: d.querySelector('.val'), vs: d.querySelector('.vs'), lab: d.querySelector('.mono').firstChild, shown: null });
+    tb.appendChild(d); totEls.push({ k, f, sp, val: d.querySelector('.val'), vs: d.querySelector('.vs'), note: d.querySelector('.note'),
+      i: d.querySelector('.i'), lab: d.querySelector('.mono').firstChild, shown: null });
   });
 }
 
@@ -360,11 +362,30 @@ function render(now) {
   });
   totEls.forEach(o => {
     const a = blendArr(o, D.scen.totals[o.k]); o.cur = a;
-    o.shown = at(a, t); const b = at(D.cmp.totals[o.k], t);
+    o.shown = at(a, t); const b = at(D.cmp.totals[o.k], t), qi = Math.round(t), T = D.scen.totals;
     o.val.textContent = fmt(o.f.fmt, o.shown); o.vs.textContent = `${D.cmp.name}: ${fmt(o.k === 'profit_m' ? 'pl' : o.f.fmt, b)}`;
-    if (o.k === 'profit_m') o.lab.textContent = o.shown !== null && o.shown < -0.05 ? 'Loss after income' : o.f.label;   // the sign is in the words
-    if (o.k === 'profit_m') { o.val.classList.toggle('bad', o.shown !== null && o.shown < 0); o.val.classList.toggle('good', o.shown !== null && o.shown >= 0.05); }
-    if (o.k === 'cet1') { o.val.classList.toggle('bad', o.shown !== null && o.shown < D.buffer); o.sp.draw(a, D.cmp.totals.cet1, t); }
+    o.note.textContent = '';
+    if (o.k === 'profit_m') {   // pre-tax, and never painted green: a profit in a stress is not the headline
+      o.lab.textContent = o.shown !== null && o.shown < -0.05 ? 'Pre-tax loss so far' : o.f.label;
+      o.val.classList.toggle('bad', o.shown !== null && o.shown < -0.05);
+    }
+    if (o.k === 'cet1') {      // the low point so far, when it happened, and how far from the buffer in $
+      const lq = T.cet1_low_q[qi], gap = T.cet1_gap_m[qi];
+      o.val.classList.toggle('bad', o.shown !== null && o.shown < D.buffer);
+      o.note.textContent = `${lq === 0 ? 'Today' : D.quarters[lq]} · ${fmt('absmoney', gap)} ${gap < 0 ? 'short of' : 'above'} buffer`;
+      o.note.classList.toggle('bad', gap < 0);
+      o.vs.textContent = `${D.cmp.name}: low ${fmt('pct1', b)}`;
+      o.sp.draw(blendArr({ fromArr: o.fromPath }, T.cet1_path), D.cmp.totals.cet1_path, t);
+    }
+    if (o.k === 'lgd' && qi > 0) {   // why most defaults cost little: cures, then mortgage insurance
+      const g = T.lgd_gross[qi], sale = T.sale_share[qi], prot = T.protection_m[qi];
+      o.note.textContent = `${fmt('pct1', g)} before insurance`;
+      o.i.dataset.tip = `Of every $100 owed on loans that defaulted so far: about $${(sale * 100).toFixed(0)} ends in a forced sale `
+        + `of the home; the rest cures (the borrower catches up, refinances or sells) at a 1% cost. Sale shortfalls make the `
+        + `loss ${fmt('pct1', g)} of the defaulted balance before insurance. Mortgage insurance and the Home Guarantee Scheme `
+        + `pay ${fmt('money', prot)} of it, leaving the bank ${fmt('pct1', o.shown)}. Placeholder LGD model: the cure share and the `
+        + `insurer paying 85% of each claim are assumptions.`;
+    } else if (o.k === 'lgd') o.i.dataset.tip = o.f.tip;
   });
   const pct = (t / N * 100) + '%';
   thumb.style.left = pct; fill.style.width = pct; bubble.style.left = pct;
@@ -387,6 +408,7 @@ function loop(now) {
 function snapshot() {   // what is on screen now, so the next change blends from it
   maps.forEach(mp => { ['adl', 'sa'].forEach(v => mp.paths[v].forEach(p => p.from = p.c)); mp.bigFrom = mp.bigV; });
   facEls.concat(totEls).forEach(o => o.fromArr = o.cur ? o.cur.slice() : null);
+  totEls.forEach(o => { if (o.k === 'cet1') o.fromPath = D.scen.totals.cet1_path.slice(); });
 }
 let started = false;
 function onData(nd) {

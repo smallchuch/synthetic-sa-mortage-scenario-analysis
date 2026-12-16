@@ -120,6 +120,8 @@ class CapitalSettings:
     minimum_ratio: float = 0.045
     pre_provision_profit_rate_pa: float = 0.0
     pay_out_above_start: bool = False
+    tax_rate: float = 0.0
+    payout_lock_quarters: int = 4
 
     @classmethod
     def from_config(cls, path: str = DEFAULT_EL_CONFIG, **overrides) -> "CapitalSettings":
@@ -169,11 +171,17 @@ def risk_weights(f: pd.DataFrame, s: CapitalSettings, pd_today_q: pd.Series,
 
 
 def capital_path(f: pd.DataFrame, s: CapitalSettings, starting_rwa: float, protection: str = "net") -> pd.DataFrame:
-    """CET1 ratio each quarter: (starting capital - cumulative loss + cumulative profit) / RWA.
+    """CET1 ratio each quarter: (starting capital + cumulative after-tax profit after losses) / RWA.
 
-    With `pay_out_above_start`, any capital above the starting ratio is paid out as dividends each
-    quarter, so profit rebuilds capital only after losses have pushed the ratio down (a bank managing
-    to a target). Without it every dollar of profit is retained and the ratio drifts up over time."""
+    Tax (`tax_rate`) is charged on each quarter's profit after credit losses; a loss is carried
+    forward against later profit and earns no tax credit.
+
+    With `pay_out_above_start`, the bank manages to its starting ratio: capital above it is paid out
+    (dividends or buybacks) each quarter, EXCEPT in a quarter with an after-tax loss, or while the
+    ratio is below the starting ratio, or within `payout_lock_quarters` quarters of last being below
+    it. So nothing is paid out through a stress; surplus is released only once the ratio has held at
+    the start level for that long. Without it every dollar of profit is retained and the ratio drifts
+    up over time."""
     cet1_0 = s.starting_cet1_ratio * starting_rwa
     g = f.groupby("quarter")
     out = pd.DataFrame({
@@ -182,24 +190,35 @@ def capital_path(f: pd.DataFrame, s: CapitalSettings, starting_rwa: float, prote
         "el": g[f"el_{protection}"].sum(),
     }).reset_index()
     out["profit"] = out.performing_balance * s.pre_provision_profit_rate_pa / 4
+    # Tax on profit after credit losses. A loss-making quarter pays no tax and its loss is carried
+    # forward against later profit; no tax credit is booked (APRA deducts deferred tax assets from CET1).
+    tax, carried = [], 0.0
+    for pre in (out.profit - out.el):
+        taxable = pre - carried
+        tax.append(s.tax_rate * max(0.0, taxable))
+        carried = max(0.0, -taxable)
+    out["tax"] = tax
+    after_tax = out.profit - out.el - out.tax
     if s.pay_out_above_start:
-        cet1, kept, paid = cet1_0, [], []
-        for pr, loss, rwa in zip(out.profit, out.el, out.rwa):
-            cet1 += pr - loss
-            d = max(0.0, cet1 - s.starting_cet1_ratio * rwa)
+        cet1, kept, paid, below = cet1_0, [], [], []
+        for net, rwa in zip(after_tax, out.rwa):
+            cet1 += net
+            below.append(cet1 < s.starting_cet1_ratio * rwa - 1e-6)
+            locked = net <= 0 or any(below[-(s.payout_lock_quarters + 1):])
+            d = 0.0 if locked else max(0.0, cet1 - s.starting_cet1_ratio * rwa)
             cet1 -= d
             kept.append(cet1)
             paid.append(d)
         out["cet1"], out["dividends"] = kept, paid
     else:
-        out["cet1"] = cet1_0 - out.el.cumsum() + out.profit.cumsum()
+        out["cet1"] = cet1_0 + after_tax.cumsum()
         out["dividends"] = 0.0
     out["cet1_ratio"] = out.cet1 / out.rwa
     out["rwa_change_from_start"] = out.rwa / starting_rwa - 1
     out["capital_used_by_losses"] = out.el.cumsum() / cet1_0
     start = pd.DataFrame([{"quarter": 0, "rwa": starting_rwa, "cet1": cet1_0, "cet1_ratio": s.starting_cet1_ratio,
                            "rwa_change_from_start": 0.0, "capital_used_by_losses": 0.0, "el": 0.0, "profit": 0.0,
-                           "dividends": 0.0}])
+                           "tax": 0.0, "dividends": 0.0}])
     return pd.concat([start, out], ignore_index=True)
 
 

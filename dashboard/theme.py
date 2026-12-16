@@ -47,8 +47,23 @@ CSS = """
   [data-testid="stCaptionContainer"] { color:#8a8a8a !important; }
   [data-testid="stMarkdownContainer"] h5 { font-size:14.5px; font-weight:600; margin:0; padding:0; }
   iframe { border:0 !important; }
+  /* the synthetic-data mark under the eyebrow: a few quiet words, the detail on hover */
+  .disclose-line, .disclose-line span { margin:0; font-size:12.5px !important; line-height:1.3; }
+  .disclose { position:relative; color:#a09a90; cursor:help; }
+  .disclose i { display:inline-flex; width:13px; height:13px; border-radius:50%; border:1px solid #c4beb3;
+      font:600 9px/1 "DM Sans",sans-serif; font-style:normal; align-items:center; justify-content:center; vertical-align:1px;
+      letter-spacing:0; text-transform:none; color:#a09a90; margin-left:2px; }
+  .disclose:hover::after { content:attr(data-tip); position:absolute; left:0; top:22px; z-index:99; width:340px;
+      background:#2f2f2f; color:#fff; border-radius:9px; padding:9px 12px; font:400 12.5px/1.45 "DM Sans",sans-serif;
+      letter-spacing:0; text-transform:none; box-shadow:0 8px 24px rgba(0,0,0,.18); white-space:normal; }
 </style>
 """
+
+
+def as_at(iso: str) -> str:
+    """'2026-11-30' -> '30 Nov 2026'."""
+    y, m, d = str(iso)[:10].split("-")
+    return f"{int(d)} {('Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec')[int(m) - 1]} {y}"
 
 
 def quarter_label(period: str) -> str:

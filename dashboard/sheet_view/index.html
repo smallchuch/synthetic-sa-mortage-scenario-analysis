@@ -30,6 +30,7 @@
   thead th:hover, thead th.sorted { color:var(--ink); }
   thead th.sorted::after { content:' ↓'; color:var(--acc); }
   thead th.sorted.asc::after { content:' ↑'; }
+  thead th .unit { color:var(--mut); font-weight:400; text-transform:none; }
   th.name, td.name { position:sticky; left:0; z-index:2; background:var(--bg); text-align:left; padding:0 14px 0 2px;
     min-width:230px; max-width:230px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; border-right:1px solid var(--line); }
   thead th.name { z-index:4; font:500 11px "JetBrains Mono",monospace; }
@@ -75,9 +76,10 @@ window.addEventListener('message', e => { if (e.data && e.data.type === 'streaml
 send('streamlit:componentReady', { apiVersion: 1 });
 
 let D = null, N = 20, cells = [], rows = [];
-let S = { metric: 'loss_rate', which: 'scen', sort: null, asc: false, rel: 'base' };
-try { const s = JSON.parse(localStorage.getItem('sa_stress_sheet') || 'null'); if (s) S = Object.assign(S, s); } catch (e) {}
-const save = () => { try { localStorage.setItem('sa_stress_sheet', JSON.stringify(S)); } catch (e) {} };
+// sort: 'worst' = the last quarter, worst area first (the default); null = by name; a number = that quarter
+let S = { metric: 'loss_rate', which: 'scen', sort: 'worst', asc: false, rel: 'base' };
+try { const s = JSON.parse(localStorage.getItem('sa_stress_sheet2') || 'null'); if (s) S = Object.assign(S, s); } catch (e) {}
+const save = () => { try { localStorage.setItem('sa_stress_sheet2', JSON.stringify(S)); } catch (e) {} };
 
 const F = {   // tooltip formats (same as the map)
   pct2: v => (v * 100).toFixed(2) + '%', pct1: v => (v * 100).toFixed(1) + '%', pct0: v => (v * 100).toFixed(0) + '%',
@@ -90,6 +92,7 @@ const C = {   // compact formats for the cells (unit in the tooltip)
   money: v => v.toFixed(1), pl: v => (v > 0.05 ? '+' : v < -0.05 ? '−' : '') + Math.abs(v).toFixed(1),
   chg0: v => (v > 0.0005 ? '+' : '') + (v * 100).toFixed(0), lvl1: v => v.toFixed(1), lvl2: v => v.toFixed(2),
 };
+const UNIT = { pct2: '%', pct1: '%', pct0: '%', money: '$m', pl: '$m', chg0: '% change', lvl1: '%', lvl2: '%' };
 const ok = v => v !== null && v !== undefined && !Number.isNaN(v);
 const fmt = (f, v) => ok(v) ? F[f](v) : '–';
 const cfmt = (f, v) => ok(v) ? C[f](v) : '';
@@ -132,19 +135,22 @@ function syncTop() {
   w[0].textContent = D.scen.name; w[1].textContent = D.cmp.name;
   w.forEach(b => b.classList.toggle('on', b.dataset.v === S.which));
   document.querySelectorAll('#rel button').forEach(b => b.classList.toggle('on', b.dataset.v === S.rel));
+  const u = document.querySelector('#head .unit'); if (u) u.textContent = '· ' + UNIT[D.metrics[S.metric].fmt];
 }
 
 // ---------- the table (built once; later only text, colour and row order change) ----------
 function build() {
   const head = document.getElementById('head'), body = document.getElementById('body');
-  let h = `<tr><th class="name" data-q="name">SA2${info(D.sheet_tip)}</th>`;
+  let h = `<tr><th class="name" data-q="name">SA2 <span class="unit"></span>${info(D.sheet_tip)}</th>`;
   // compact headers: "Mar ’28"
   D.quarters.forEach((q, i) => h += `<th data-q="${i}">${i === 0 ? 'Today' : q.replace(/^(\w{3}) \d\d(\d\d)$/, '$1 ’$2')}</th>`);
   head.innerHTML = h + '</tr>';
   head.querySelectorAll('th').forEach(th => th.addEventListener('click', e => {
     if (e.target.classList.contains('i')) return;
     const q = th.dataset.q, key = q === 'name' ? null : +q;
-    if (S.sort === key) S.asc = !S.asc; else { S.sort = key; S.asc = key === null; }
+    const worstAsc = D.metrics[S.metric].scale.good_high;   // first click on a quarter: worst area first
+    const cur = S.sort === 'worst' ? N : S.sort;
+    if (cur === key) S.asc = !S.asc; else { S.sort = key; S.asc = key === null ? true : worstAsc; }
     save(); order();
   }));
   body.innerHTML = ''; cells = []; rows = [];
@@ -176,16 +182,18 @@ function paint() {
   order();
 }
 function order() {
+  const q = S.sort === 'worst' ? N : S.sort;
+  const asc = S.sort === 'worst' ? D.metrics[S.metric].scale.good_high : S.asc;   // worst first for every measure
   document.querySelectorAll('#head th').forEach(th => {
-    const on = (th.dataset.q === 'name' && S.sort === null) || (+th.dataset.q === S.sort && th.dataset.q !== 'name');
-    th.classList.toggle('sorted', on); th.classList.toggle('asc', on && S.asc);
+    const on = (th.dataset.q === 'name' && q === null) || (+th.dataset.q === q && th.dataset.q !== 'name');
+    th.classList.toggle('sorted', on); th.classList.toggle('asc', on && asc);
   });
-  const key = r => S.sort === null ? r.name : val(r.code, S.sort);
+  const key = r => q === null ? r.name : val(r.code, q);
   const sorted = rows.slice().sort((a, b) => {
     const x = key(a), y = key(b);
-    if (S.sort === null) return S.asc ? x.localeCompare(y) : y.localeCompare(x);
+    if (q === null) return asc ? x.localeCompare(y) : y.localeCompare(x);
     if (!ok(x) && !ok(y)) return 0; if (!ok(x)) return 1; if (!ok(y)) return -1;
-    return S.asc ? x - y : y - x;
+    return asc ? x - y : y - x;
   });
   const body = document.getElementById('body');
   sorted.forEach(r => body.appendChild(r.tr));
