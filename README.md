@@ -5,8 +5,10 @@ defaults, losses and a capital ratio out, mapped across South Australia's suburb
 (ABS SA2 areas) quarter by quarter, with an interactive dashboard to drag the
 scenario and watch the book respond.
 
-**[Open the live dashboard](https://synthetic-sa-mortage-scenario-analysis-dnaefhyvxuedgckyidrwma.streamlit.app)** (Streamlit Community Cloud; the
-first load after a quiet spell takes about 30 seconds while the app builds its data)
+**[Open the live dashboard](https://synthetic-sa-mortage-scenario-analysis-dnaefhyvxuedgckyidrwma.streamlit.app)** (Streamlit Community Cloud. If
+nobody has used it for a while it shows a "gone to sleep" page: press the button to
+wake it, then allow about a minute while it builds the loan book and runs the first
+scenarios)
 
 > **Read this first.** Everything here is **synthetic**: 50,000 made-up loans,
 > invented suburb drivers and hand-set placeholder models. It shows *how* a
