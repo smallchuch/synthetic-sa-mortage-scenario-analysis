@@ -1,6 +1,6 @@
 """Build the loan book on first run, so the dashboard works from a clean clone.
 
-Generated data is not in git (README, "Why generated data is not in git"). Locally you
+Generated data is not in git (docs/technical-notes.md, "Why generated data is not in git"). Locally you
 build it with Quick start steps 1-2; a host such as Streamlit Community Cloud only runs
 `streamlit run dashboard/app.py`. So when the database is missing, the app runs the same
 two commands itself, with the same fixed seeds, and gets the same book:
