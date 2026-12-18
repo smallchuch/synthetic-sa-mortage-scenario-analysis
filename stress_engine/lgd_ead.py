@@ -147,7 +147,7 @@ class CollateralLGD:
     discount_rate_premium: float = 0.0
     possession: Mapping = field(default_factory=lambda: {"intercept": -0.85, "lvr_slope": 6.0, "lvr_pivot": 0.80})
     cure_loss_rate: float = 0.01
-    lmi_claim_paid_share: float = 0.85
+    lmi_claim_paid_share: float = 0.66
     home_guarantee_max_share_of_value: float = 0.15
     lgd_floor: float = 0.0
     name: str = "collateral_lgd_placeholder"

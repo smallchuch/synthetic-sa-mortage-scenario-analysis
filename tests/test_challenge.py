@@ -55,7 +55,7 @@ def test_lmi_flex_raises_loss_and_coef_flex_keeps_todays_pd(setup):
     flex = ch._flexes(s)
     sp = ch.sc.build_paths(cfg.presets["SEVERE"], s.anchors)
     ref = ch.summarise(ch.run_state_paths(s, sp))
-    worse_lmi = ch.summarise(ch.run_state_paths(flex["LMI pays 50% of claims (from 85%)"][1](), sp))
+    worse_lmi = ch.summarise(ch.run_state_paths(flex["LMI pays 50% of claims (from 66%)"][1](), sp))
     assert worse_lmi["el_net_$m"] > ref["el_net_$m"]
     s2 = flex["Unemployment PD sensitivity x2"][1]()
     assert abs(s2.pd_today_q.mean() - s.pd_today_q.mean()) < 1e-3

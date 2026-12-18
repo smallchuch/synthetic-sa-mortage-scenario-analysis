@@ -138,7 +138,7 @@ def _flexes(setup: el.Setup) -> dict:
                                            k: v + 0.10 for k, v in lg.forced_sale_discount.items()}))),
         "Workout 8 quarters (from 4)": ("Slower repossession: more holding cost, sale later in the trough.",
                                         lambda: rebuild(lgd_model=replace(lg, workout_quarters=8))),
-        "LMI pays 50% of claims (from 85%)": ("Insurer disputes or insurer stress in a systemic event.",
+        "LMI pays 50% of claims (from 66%)": ("Insurer disputes or insurer stress in a systemic event.",
                                               lambda: rebuild(lgd_model=replace(lg, lmi_claim_paid_share=0.50))),
         "Risk weights fully point-in-time": ("Capital PD/LGD follow the scenario (pit_weight 1).",
                                              lambda: rebuild(capital=replace(cs, pit_weight=1.0))),
