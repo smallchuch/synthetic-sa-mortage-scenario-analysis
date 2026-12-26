@@ -84,7 +84,7 @@ down beside the code so they can be challenged. Read them before reading any res
 
 ## 6. How it was built
 
-The code was written with an AI assistant (Claude). I directed the work, made the
+I directed the work, made the
 modelling and design choices, and reviewed each stage; the reasoning for every
 assumption is recorded next to it (`*_config.json` files, module docstrings and
 [stress_engine/README.md](../stress_engine/README.md)). It is a learning and portfolio

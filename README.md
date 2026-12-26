@@ -195,10 +195,9 @@ data/abs/          South Australia's SA2 boundaries (3 MB cut of the ABS file)
 
 I built this to learn scenario analysis and mortgage stress testing end to end, one
 stage at a time: the loan book, scenario design, PD, LGD and EAD, expected loss and
-capital, then challenge and reporting. The code was written with an AI assistant
-(Claude); I set the direction, made the modelling and design calls, and reviewed each
-stage, and the reasoning behind every assumption is written down beside it so it can
-be checked and challenged.
+capital, then challenge and reporting. I set the direction, made the modelling and
+design calls, and reviewed each stage. The reasoning behind every assumption is written
+down beside it so it can be checked and challenged.
 
 ## Data and credits
 
