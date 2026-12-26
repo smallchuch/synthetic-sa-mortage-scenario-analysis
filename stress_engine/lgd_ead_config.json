@@ -18,7 +18,7 @@
     "discount_rate_premium": 0.0,
     "possession": {"intercept": -0.85, "lvr_slope": 6.0, "lvr_pivot": 0.80},
     "cure_loss_rate": 0.01,
-    "lmi_claim_paid_share": 0.85,
+    "lmi_claim_paid_share": 0.66,
     "home_guarantee_max_share_of_value": 0.15,
     "lgd_floor": 0.0,
     "_why": {
@@ -29,7 +29,7 @@
       "discount_rate_premium": "Recoveries arrive about a year after default, so they are discounted back at the loan's own (stressed) interest rate plus this premium. Discounting is how the foregone interest during the workout enters the loss. Basel asks for an economic loss, which means discounting.",
       "possession": "Not every default ends in a forced sale: many borrowers catch up (cure), refinance or sell voluntarily. The chance of a forced sale rises with LVR at default, because a borrower with equity can sell and clear the loan. P(sale) = 1 / (1 + exp(-(intercept + lvr_slope x (LVR - lvr_pivot)))) gives 30% at LVR 80%, 59% at LVR 100% and 11% at LVR 60%.",
       "cure_loss_rate": "When the default cures, the loss is small: collection costs and a few months of late interest. 1% of EAD is a judgement.",
-      "lmi_claim_paid_share": "Loans with lenders mortgage insurance get the shortfall paid by the insurer. 85% of the claim is assumed paid: claims are trimmed for policy breaches, and in a severe scenario the insurer itself is under strain. The gross (before LMI) and net (after LMI) LGD are both reported.",
+      "lmi_claim_paid_share": "Loans with lenders mortgage insurance get part of the sale shortfall paid by the insurer. 66% is assumed paid, the recovery rate the RBA uses for LMI-covered mortgages in its own bank stress-testing model (RDP 2022-03). Claims are trimmed or refused for policy breaches (misstated income, poor valuation, late notice), the insurer argues over costs, and in a severe nationwide downturn the insurer itself is under strain at the moment every lender claims at once. Was 85% before the December 2026 recalibration, which let LMI and the Home Guarantee Scheme absorb 63% of the Worst scenario's gross loss; at 66% they absorb about half. APRA does not count LMI in capital at all beyond a 20% LGD cut (el_capital_config.json), so this is still the generous view. The gross (before LMI) and net (after LMI) LGD are both reported.",
       "home_guarantee_max_share_of_value": "Home Guarantee Scheme loans: the government guarantees the part of the loan above 80% LVR, up to 15% of the property value at origination. The guarantor is the Commonwealth, so the claim is assumed paid in full.",
       "lgd_floor": "Off (0) for this economic view. Regulatory capital applies a floor to mortgage LGD (APS 113 for IRB banks) because low observed losses in good years understate a downturn. Set to 0.10 to see the regulatory-style view."
     }

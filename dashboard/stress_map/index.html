@@ -384,7 +384,7 @@ function render(now) {
         + `of the home; the rest cures (the borrower catches up, refinances or sells) at a 1% cost. Sale shortfalls make the `
         + `loss ${fmt('pct1', g)} of the defaulted balance before insurance. Mortgage insurance and the Home Guarantee Scheme `
         + `pay ${fmt('money', prot)} of it, leaving the bank ${fmt('pct1', o.shown)}. Placeholder LGD model: the cure share and the `
-        + `insurer paying 85% of each claim are assumptions.`;
+        + `insurer paying ${Number.isFinite(D.scen.lmi_paid) ? Math.round(D.scen.lmi_paid * 100) + '%' : 'part'} of each claim are assumptions.`;
     } else if (o.k === 'lgd') o.i.dataset.tip = o.f.tip;
   });
   const pct = (t / N * 100) + '%';

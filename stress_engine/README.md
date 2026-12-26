@@ -117,7 +117,7 @@ sale. The chance of a forced sale rises with LVR at default (30% at 80%, 59% at
 quarters after default, cut by a forced-sale discount (10% houses, 12%
 townhouses, 15% units), less 3% sale costs and 2% a year holding costs, and
 discounted back at the loan rate. Shortfall / EAD is the loss if sold.
-`lgd_gross` is before credit protection; `lgd_net` is after LMI claims (85% paid)
+`lgd_gross` is before credit protection; `lgd_net` is after LMI claims (66% paid)
 and Home Guarantee Scheme payments. `lgd_floor` (default 0) gives a
 regulatory-style floor.
 
@@ -296,25 +296,98 @@ hits the cache. The full `challenge.py` tests below stay on the command line.
 | `reverse_stress` | How bad before capital breaks? | bisection on the BASE -> SEVERE severity dial until the CET1 trough touches the buffer line and the minimum |
 | `breach_grid` | Where is the breaking frontier? | CET1 trough over unemployment peak x house-price fall |
 
-Results on the fake 161-SA2 test geography, 50,000 loans (placeholder models):
+Results on the generated SA2 book, 50,000 loans, 12 quarters, engine defaults
+(no profit, so the troughs are the credit loss alone; placeholder models,
+December 2026 calibration):
 
-* **Shocks compound.** Alone, the SEVERE house-price path adds $67m of loss, the
-  unemployment path $12m and the cash rate $1m: $80m together. All three at
-  once add $277m, 3.5 times the sum. This is the double trigger: a borrower who
+* **Shocks compound.** Alone, the SEVERE house-price path adds $85m of loss, the
+  unemployment path $9m and the cash rate $1m: $95m together. All three at
+  once add $233m, 2.5 times the sum. This is the double trigger: a borrower who
   loses income and is in negative equity cannot sell their way out.
 * **What matters most** (change in SEVERE CET1 trough): unemployment PD
-  sensitivity x2 -5.2pp, negative-equity terms x2 -4.9pp, LMI paying 50% of
-  claims -4.0pp, fully point-in-time risk weights -1.7pp, forced-sale discount
-  +10pp -1.3pp, 8-quarter workout -0.8pp. Profit of 1% a year adds +5.7pp.
-* **PD level x1.5 *raises* the trough** (+0.3pp) although losses rise. Starting
-  capital is 11% of starting RWA, and a higher PD raises starting RWA, so the bank
-  starts with more capital dollars. Ratios can hide this: always look at both.
-* **Reverse stress test**: CET1 touches the 9.25% buffer line at 0.41 x SEVERE
-  (unemployment 7.0%, prices -16%) and the 4.5% minimum at 0.91 x SEVERE
-  (unemployment 9.5%, prices -32%).
+  sensitivity x2 -4.6pp, negative-equity terms x2 -3.7pp, fully point-in-time
+  risk weights -2.4pp, LMI paying 50% of claims -1.2pp, forced-sale discount
+  +10pp -1.2pp, 8-quarter workout -0.7pp. Profit of 1% a year adds +6.5pp.
+* **PD level x1.5 barely moves the trough** (-0.01pp) although losses rise by a
+  third. Starting capital is 11% of starting RWA, and a higher PD raises starting
+  RWA, so the bank starts with more capital dollars. Ratios can hide this: always
+  look at both.
+* **Reverse stress test**: CET1 touches the 9.25% buffer line at 0.48 x SEVERE
+  (unemployment 7.4%, prices -18%) and the 4.5% minimum at 0.98 x SEVERE
+  (unemployment 9.9%, prices -34%).
 * **Breach frontier**: with prices flat, CET1 stays above the buffer until
-  unemployment passes about 9%; with prices -30%, it is below the buffer at any
+  unemployment passes about 10%; with prices -30%, it is below the buffer at any
   unemployment level in the grid.
+
+### Calibration of the Worst scenario (December 2026)
+
+Worst is the SEVERE preset: unemployment to 10%, SA prices -35%, rates +100bp
+then cut, the same size of shock as APRA's 2023 industry stress test. No real
+default data sits behind the placeholder models, so the check is **top-down
+benchmarking**: put the engine's outputs next to published stress results and
+history, and fix the pieces that sit outside the range.
+
+Public benchmarks (Australian unless marked):
+
+| Source | Shock | Result for housing |
+|---|---|---|
+| APRA 2003 stress test (BIS paper, Esho) | prices -30% real, one year | stressed default rate 3.6% (0.22% before); LGD 23-31% for recent loans; loss 1.0% of housing loans; LMI claims about 3% of ADI capital |
+| APRA 2014 stress test (Byres speech) | unemployment over 13%, prices almost -40%, 5 years | housing losses $45-57bn, about a third of all credit losses; banks' loss on defaulted loans 6% to over 21% a year; CET1 8.9% to 5.8% |
+| APRA 2020 COVID stress test (information paper) | unemployment over 13%, prices over -30%, 3 years | mortgage losses $49bn, about 2% of loans; system CET1 11.6% to 6.6% |
+| RBA FSR Oct 2022, Box D | unemployment about 11%, prices -30%, 3 years | housing losses about $24bn, about 1.1% of banks' housing loans, 10% of CET1 |
+| APRA 2023 stress test (Lonsdale speech, Mar 2024) | unemployment 10%, prices -35%, 3 years | whole-bank CET1 down up to 3.3pp, to 9% |
+| RBA RDP 2022-03 (bank stress model) | method | LGD = max(1 - 1/LVR, 0) + 10% foreclosure costs; LMI-covered loans recover 66% |
+| International, early 1990s / GFC (Byres) | history | mortgage loss rates: UK 3%, Ireland 5%, US 7% |
+
+What was out of line, and what changed:
+
+1. **Too many defaults.** 16.8% of loans reached 90+ days over five years, 6.3%
+   in the worst year: Ireland-like (unemployment 15%, prices -50%) for a milder
+   shock on full-recourse Australian loans. The extra came from compounding:
+   unemployment alone took five-year defaults from 4.3% to 10%, prices alone to
+   5.8%, together 16.8%. `unemployment_change` 0.20 -> 0.15 and
+   `double_trigger` 0.7 -> 0.35 (odds x1.4 instead of x2) in `pd_config.json`.
+   Worst year now 3.9% of loans, next to APRA 2003's 3.6% stressed rate.
+   Today's PD is unchanged (the intercept is re-solved to 1.0%).
+2. **Insurance too generous.** LMI paid 85% of every shortfall, so LMI and the
+   Home Guarantee Scheme absorbed 63% of the gross loss. `lmi_claim_paid_share`
+   0.85 -> 0.66 in `lgd_ead_config.json`, the RBA's own recovery rate for
+   LMI-covered loans. They now absorb about half. (APRA's capital rules count
+   LMI only as a 20% LGD cut, so this is still the generous side.)
+3. **Kept: LGD before insurance.** 21-22% on defaulted exposure (cures
+   included) sits inside APRA's 2003 range (23-31% for recent loans) and the
+   2014 bank range (6-21%), and the method matches RDP 2022-03. Unchanged.
+
+Before and after, dashboard settings (20 quarters, 1% profit, 30% tax, payouts
+locked in stress):
+
+| Worst (SEVERE) | Before | After | Benchmark |
+|---|---|---|---|
+| Loans defaulted (90+), 5 years | 16.8% | 12.0% | |
+| Worst single year | 6.3% | 3.9% | APRA 2003: 3.6% |
+| LGD before insurance | 22.3% | 21.0% | APRA 2003: 23-31%; 2014: 6-21% |
+| Share absorbed by LMI + HGS | 63% | 51% | RBA: 66% recovery on insured loans only |
+| LGD after insurance | 8.2% | 10.4% | |
+| Loss before insurance, 5 years | 4.35% | 2.92% | APRA 2014 (harsher shock): about 4% |
+| Lender's loss, 3 years | 1.45% | 1.26% | RBA 2022: about 1.1%; APRA 2020 (harsher): about 2% |
+| Lender's loss, 5 years | 1.60% | 1.44% | |
+| CET1 low point | 7.94% (Dec 2028) | 9.32% (Dec 2028) | buffer line 9.25% |
+| Peak rise in RWA | +77% | +58% | |
+
+The lender's own loss barely moves (fewer defaults, more of each one kept by
+the lender): the bottom line was about right, but for the wrong reasons. The
+CET1 low point rises because fewer defaults also means smaller point-in-time
+risk weights, which drove most of the old dip. Worst now uses almost all of the
+headroom down to the buffer line instead of breaking through it. That is a
+fair result for a mortgage book on its own (APRA's 2023 whole-bank result of 9%
+includes business lending, which loses more). Rate shock moves the same way:
+five-year defaults 12.3% -> 10.6%, lender's loss 0.72% -> 0.79%. Best and
+Baseline barely change.
+
+Defending it: these are benchmarked, not estimated, numbers. A real bank would
+estimate the unemployment and LVR sensitivities on its own default history and
+back-test them on a past downturn; here the published stress results set the
+range and the settings were moved to land inside it.
 
 ### Honest limits (say these before an interviewer does)
 

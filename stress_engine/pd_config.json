@@ -16,8 +16,8 @@
       "_why": "Rise in the scheduled repayment versus today (0.25 = 25% higher). Separate from DSR because a jump hurts more than a level the household has already adjusted to: fixed-rate expiry and interest-only expiry create cliffs. A 25% jump multiplies the odds by 1.28."
     },
     "unemployment_change": {
-      "value": 0.20,
-      "_why": "Change in the loan's SA2 unemployment rate since today, in percentage points, times the borrower's own job-loss sensitivity (industry x employment type, mean about 1.1). +3 points for an average borrower multiplies the odds by about 1.9. Job loss is the main cause of mortgage default in Australia; a rough doubling of default odds for a 3-point rise is the order of magnitude seen when arrears rose in past downturns."
+      "value": 0.15,
+      "_why": "Change in the loan's SA2 unemployment rate since today, in percentage points, times the borrower's own job-loss sensitivity (industry x employment type, mean about 1.1). +3 points for an average borrower multiplies the odds by about 1.6, and +5.3 points (the Worst scenario, 4.7% to 10%) by about 2.4. Job loss is the main cause of mortgage default in Australia. Set top-down (December 2026 recalibration, was 0.20): at 0.20 the Worst scenario defaulted 16.8% of loans over five years, Ireland-like for a milder shock; 0.15 with the halved double trigger brings the worst year to about 4% of loans, close to APRA's 2003 stress test (3.6% stressed default rate for a 30% price fall). See stress_engine/README.md, Calibration of the Worst scenario."
     },
     "lvr_over_80": {
       "value": 1.5, "threshold": 0.80,
@@ -28,8 +28,8 @@
       "_why": "LVR above 100%. Each 10 points of negative equity multiplies the odds by a further 1.16 (on top of the thin-equity term, so 1.35 in all). Kept moderate: Australian loans are full recourse, so negative equity alone rarely causes default."
     },
     "double_trigger": {
-      "value": 0.7, "dsr_threshold": 0.40, "unemployment_threshold": 1.0,
-      "_why": "Interaction: negative equity AND cash-flow strain (DSR above 40% or an unemployment shock above 1 point after sensitivity). The 'double trigger' view of mortgage default: a borrower defaults when they cannot pay AND cannot sell for enough to clear the loan. Odds x2 on top of the separate terms."
+      "value": 0.35, "dsr_threshold": 0.40, "unemployment_threshold": 1.0,
+      "_why": "Interaction: negative equity AND cash-flow strain (DSR above 40% or an unemployment shock above 1 point after sensitivity). The 'double trigger' view of mortgage default: a borrower defaults when they cannot pay AND cannot sell for enough to clear the loan. Odds x1.4 on top of the separate terms. Halved in the December 2026 recalibration (was 0.7, odds x2): Australian loans are full recourse and the separate negative-equity, unemployment and DSR terms already multiply together in a logistic model, so a large extra interaction double-counted and made the Worst scenario's defaults compound too hard."
     },
     "buffer": {
       "value": -0.30,

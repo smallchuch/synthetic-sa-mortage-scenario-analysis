@@ -185,7 +185,8 @@ def frames(res, paths: pd.DataFrame, setup, name: str, profit_rate: float = 0.0)
     for v in FACTORS:
         fac[v] = [_r(a.start[v], 4)] + [_r(x, 4) for x in paths.sort_values("quarter")[v]]
     return {"name": name, "sa2": by, "totals": totals, "factors": fac,
-            "loans": {str(k): int(n) for k, n in start.loans.items()}}
+            "loans": {str(k): int(n) for k, n in start.loans.items()},
+            "lmi_paid": float(getattr(setup.lgd_model, "lmi_claim_paid_share", float("nan")))}
 
 
 ZERO_CENTRED = {"pl_m"}  # cream = break-even, not "typical under Baseline"
