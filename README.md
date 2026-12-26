@@ -174,7 +174,7 @@ mapping/           ABS SA2 boundaries, interior points, example choropleths
 stress_engine/     the engine: scenarios, PD, EAD/LGD, expected loss and capital, challenge
                    (each with a *_config.json holding every setting and its "why")
 dashboard/         Streamlit app; map, curve editor and sheet are plain HTML/JS components
-docs/              limitations, technical notes, validation report, learning guide pointer
+docs/              limitations, technical notes, validation report, learning workbook
 tests/             pytest checks
 data/abs/          South Australia's SA2 boundaries (3 MB cut of the ABS file)
 ```
@@ -188,8 +188,8 @@ data/abs/          South Australia's SA2 boundaries (3 MB cut of the ABS file)
 * [stress_engine/README.md](stress_engine/README.md): each engine stage in detail,
   with the formulas, code examples and the challenge results.
 * [docs/validation_report.md](docs/validation_report.md): checks on the generated book.
-* [docs/learning/](docs/learning/): the staged learning guide (concept, code, result,
-  "why this choice" and interview questions for each stage).
+* [docs/learning/](docs/learning/README.md): a self-study workbook for the whole project: concepts,
+  questions, code reading, hands-on tasks and interview questions, with answer checks and a study plan.
 
 ## How it was built
 
