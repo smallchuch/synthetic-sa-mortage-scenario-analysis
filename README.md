@@ -185,6 +185,8 @@ data/abs/          South Australia's SA2 boundaries (3 MB cut of the ABS file)
   what is left out, and what would change with real data.
 * [docs/technical-notes.md](docs/technical-notes.md): the data model, the SA2 geography
   and its synthetic drivers, reading the maps, and deploying to Streamlit Cloud.
+* [docs/interview/](docs/interview/README.md): the finance concepts in plain language, an Excel version of the
+  engine's core for 20 loans, and how to repeat the analysis on another portfolio. No Python needed.
 * [stress_engine/README.md](stress_engine/README.md): each engine stage in detail,
   with the formulas, code examples and the challenge results.
 * [docs/validation_report.md](docs/validation_report.md): checks on the generated book.
